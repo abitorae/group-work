@@ -6,28 +6,32 @@ COPY src/ src/
 COPY web/ web/
 RUN --mount=type=cache,target=/root/.m2 mvn -B -ntp -DskipTests package
 
-# ---------- Stage 2: 运行时镜像 ----------
+# ---------- Stage 2: 运行时镜像（仅 Tomcat + headless JRE，不含数据库） ----------
 FROM debian:trixie-slim
 
 ENV DEBIAN_FRONTEND=noninteractive
 ENV CATALINA_HOME=/usr/share/tomcat10
 ENV CATALINA_BASE=/etc/tomcat10
 
-# Install Java, Tomcat and MariaDB (Debian trixie package names)
+# Install Java (headless JRE) and Tomcat. MariaDB is NOT installed here:
+# the app connects to an external database via DB_URL.
 RUN apt-get update && apt-get install -y --no-install-recommends \
-    openjdk-21-jdk \
+    openjdk-21-jre-headless \
     tomcat10 \
-    mariadb-server \
-    mariadb-client \
     && rm -rf /var/lib/apt/lists/*
 
-# Runtime dirs for MariaDB and Tomcat temp
-RUN mkdir -p /var/run/mysqld /var/log/mysql /usr/share/tomcat10/temp /etc/tomcat10/conf \
-    && chown -R mysql:mysql /var/run/mysqld /var/log/mysql \
+# Runtime dirs for Tomcat temp
+RUN mkdir -p /usr/share/tomcat10/temp /etc/tomcat10/conf \
     && ln -sf ../server.xml /etc/tomcat10/conf/server.xml \
     && ln -sf ../web.xml /etc/tomcat10/conf/web.xml \
     && ln -sf ../context.xml /etc/tomcat10/conf/context.xml \
     && ln -sf ../tomcat-users.xml /etc/tomcat10/conf/tomcat-users.xml
+
+# Application database connection defaults (overridable at runtime)
+ENV DB_URL=jdbc:mariadb://127.0.0.1:3306/groupwork
+ENV DB_NAME=groupwork
+ENV DB_USER=groupwork
+ENV DB_PASSWORD=groupwork_pw
 
 COPY entrypoint.sh /entrypoint.sh
 RUN sed -i 's/\r$//' /entrypoint.sh && chmod +x /entrypoint.sh
@@ -36,6 +40,6 @@ RUN sed -i 's/\r$//' /entrypoint.sh && chmod +x /entrypoint.sh
 RUN rm -rf /etc/tomcat10/webapps/ROOT
 COPY --from=build /build/target/ROOT /etc/tomcat10/webapps/ROOT
 
-EXPOSE 8080 3306
+EXPOSE 8080
 
 ENTRYPOINT ["/entrypoint.sh"]

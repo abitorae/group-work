@@ -1,0 +1,87 @@
+# pod.yaml — podman-native equivalent of docker-compose.yml
+#
+# This is a Kubernetes Pod spec consumed by `podman kube play`. It deploys the
+# same two containers as docker-compose.yml (db = MariaDB, app = Tomcat WAR) in
+# a single pod, with the same image names, environment variables, ports, and
+# volume. Keep it in sync with docker-compose.yml.
+#
+# Run it:
+#   podman build -f Dockerfile -t groupwork-app:latest .
+#   podman build -f Dockerfile.db -t groupwork-db:latest .
+#   podman kube play pod.yaml
+#
+# Teardown:
+#   podman kube down pod.yaml
+#   # or: podman pod rm -f groupwork
+#
+# NOTE on DB_URL: containers in a pod share the pod's network namespace (via the
+# infra container), so the app reaches the db on loopback at 127.0.0.1:3306.
+# docker-compose instead uses the service name `db` on its own network.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: groupwork
+  labels:
+    app: groupwork
+spec:
+  # A Kubernetes Pod has no `depends_on`. Start ordering is expressed with an
+  # init container that waits for the db to accept connections before the app
+  # container starts.
+  initContainers:
+    - name: wait-for-db
+      image: groupwork-db:latest
+      command:
+        - /bin/sh
+        - -c
+        - |
+          echo "Waiting for MariaDB on 127.0.0.1:3306 ..."
+          until mariadb-admin ping -h 127.0.0.1 -P 3306 -u root -proot_pw --silent; do
+            sleep 2
+          done
+          echo "MariaDB is ready."
+  containers:
+    # db container — MariaDB, built from Dockerfile.db (mariadb:11 + db/schema.sql
+    # seeded into /docker-entrypoint-initdb.d/).
+    - name: db
+      image: groupwork-db:latest
+      env:
+        - name: MARIADB_DATABASE
+          value: groupwork
+        - name: MARIADB_USER
+          value: groupwork
+        - name: MARIADB_PASSWORD
+          value: groupwork_pw
+        - name: MARIADB_ROOT_PASSWORD
+          value: root_pw
+      ports:
+        - name: mysql
+          containerPort: 3306
+      volumeMounts:
+        - name: db-data
+          mountPath: /var/lib/mysql
+    # app container — Tomcat10 + headless JRE, ROOT.war deployed, built from
+    # Dockerfile.
+    - name: app
+      image: groupwork-app:latest
+      env:
+        # 127.0.0.1:3306 because the app and db share the pod network namespace
+        # (docker-compose uses db:3306 instead).
+        - name: DB_URL
+          value: jdbc:mariadb://127.0.0.1:3306/groupwork
+        - name: DB_NAME
+          value: groupwork
+        - name: DB_USER
+          value: groupwork
+        - name: DB_PASSWORD
+          value: groupwork_pw
+      ports:
+        - name: http
+          containerPort: 8080
+          hostPort: 8080
+  volumes:
+    # emptyDir is ephemeral (lost when the pod is removed). For production,
+    # replace with a persistent volume claim (persistentVolumeClaim) so the
+    # database survives pod restarts.
+    - name: db-data
+      emptyDir: {}
+  restartPolicy: Always

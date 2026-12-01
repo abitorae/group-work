@@ -1,0 +1,40 @@
+services:
+  db:
+    build:
+      context: .
+      dockerfile: Dockerfile.db
+    image: groupwork-db:latest
+    environment:
+      MARIADB_DATABASE: groupwork
+      MARIADB_USER: groupwork
+      MARIADB_PASSWORD: groupwork_pw
+      MARIADB_ROOT_PASSWORD: root_pw
+    volumes:
+      - db-data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+    restart: unless-stopped
+
+  app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: groupwork-app:latest
+    depends_on:
+      db:
+        condition: service_healthy
+    ports:
+      - "8080:8080"
+    environment:
+      DB_URL: jdbc:mariadb://db:3306/groupwork
+      DB_NAME: groupwork
+      DB_USER: groupwork
+      DB_PASSWORD: groupwork_pw
+    restart: unless-stopped
+
+volumes:
+  db-data:
