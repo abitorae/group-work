@@ -1,0 +1,206 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>注册</title>
+    <style>
+        body { font-family: sans-serif; display:flex; justify-content:center; padding-top:100px; margin:0; }
+        form { border:1px solid #ccc; padding:24px; width:280px; border-radius:8px; }
+        h2 { text-align:center; }
+        label { display:block; margin:8px 0 4px; }
+        input { width:100%; padding:8px; box-sizing:border-box; }
+        input.invalid { border-color:#d00; }
+        button { width:100%; padding:10px; margin-top:16px; }
+
+        /* 密码框右侧的显示/隐藏切换按钮 */
+        .password-field { position: relative; }
+        .password-field input { padding-right: 38px; }
+        .toggle-password {
+            position: absolute; right: 6px; top: 50%; transform: translateY(-50%);
+            width: 26px; height: 26px; padding: 0; margin: 0;
+            display: flex; align-items: center; justify-content: center;
+            background: none; border: 0; color: #888; cursor: pointer;
+        }
+        .toggle-password:hover { color: #333; }
+        /* 明文状态叠一条斜线，提示“点这里隐藏” */
+        .toggle-password.is-visible::before {
+            content: ""; position: absolute; left: 2px; right: 2px; top: 50%;
+            height: 2px; margin-top: -1px; border-radius: 1px;
+            background: currentColor; transform: rotate(-45deg);
+        }
+
+        #password_check_list { list-style:none; padding:0; margin:8px 0 0; font-size:13px; color:#999; }
+        #password_check_list li::before { content:"○ "; }
+        #password_check_list li.ok { color:#0a0; }
+        #password_check_list li.ok::before { content:"✔ "; }
+
+        #password_mismatch_notification { color:#d00; font-size:13px; margin:6px 0 0; }
+        #server_message { color:#d00; font-size:13px; text-align:center; margin:12px 0 0; }
+        .footer { text-align:center; font-size:13px; margin:16px 0 0; }
+    </style>
+</head>
+<body>
+<form id="register_form" action="register" method="post">
+    <h2>注册</h2>
+
+    <label for="username">用户名</label>
+    <input type="text" id="username" name="username" maxlength="64"
+           autocomplete="username" required>
+
+    <label for="password">密码</label>
+    <div class="password-field">
+        <input type="password" id="password" name="password" maxlength="72"
+               autocomplete="new-password" aria-describedby="password_check_list" required>
+        <button type="button" class="toggle-password" data-target="password"
+                aria-label="显示密码" aria-pressed="false">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor"
+                 stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M1 12s4-7 11-7 11 7 11 7-4 7-11 7-11-7-11-7z"></path>
+                <circle cx="12" cy="12" r="3"></circle>
+            </svg>
+        </button>
+    </div>
+
+    <ul id="password_check_list">
+        <li id="length_check">长度至少为8个字符</li>
+        <li id="uppercase_check">包含至少一个大写字母</li>
+        <li id="lowercase_check">包含至少一个小写字母</li>
+        <li id="number_check">包含至少一个数字</li>
+    </ul>
+
+    <label for="confirm_password">确认密码</label>
+    <div class="password-field">
+        <input type="password" id="confirm_password" name="confirm_password" maxlength="72"
+               autocomplete="new-password" required>
+        <button type="button" class="toggle-password" data-target="confirm_password"
+                aria-label="显示密码" aria-pressed="false">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor"
+                 stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M1 12s4-7 11-7 11 7 11 7-4 7-11 7-11-7-11-7z"></path>
+                <circle cx="12" cy="12" r="3"></circle>
+            </svg>
+        </button>
+    </div>
+    <p id="password_mismatch_notification" role="alert" hidden>两次输入的密码不一致！</p>
+
+    <button type="submit">注册</button>
+    <p id="server_message" role="alert" hidden></p>
+    <p class="footer">已有账号？<a href="index.html">去登录</a></p>
+</form>
+
+<script>(function () {
+    'use strict';
+
+    const form = document.getElementById('register_form');
+    const username = document.getElementById('username');
+    const password = document.getElementById('password');
+    const confirmInput = document.getElementById('confirm_password');
+    const mismatch = document.getElementById('password_mismatch_notification');
+    const submitBtn = form.querySelector('button[type="submit"]');
+
+    const rules = {
+        length_check:    v => v.length >= 8,
+        uppercase_check: v => /[A-Z]/.test(v),
+        lowercase_check: v => /[a-z]/.test(v),
+        number_check:    v => /\d/.test(v)
+    };
+
+    function checkStrength() {
+        let allPassed = true;
+        for (const [id, test] of Object.entries(rules)) {
+            const passed = test(password.value);
+            document.getElementById(id).classList.toggle('ok', passed);
+            allPassed = allPassed && passed;
+        }
+        return allPassed;
+    }
+
+    function checkMatch(reportError) {
+        const same = password.value === confirmInput.value;
+        const show = reportError && confirmInput.value !== '' && !same;
+        mismatch.hidden = !show;
+        confirmInput.classList.toggle('invalid', show);
+        return same;
+    }
+
+    password.addEventListener('input', () => {
+        checkStrength();
+        if (confirmInput.value !== '') { checkMatch(true); }
+    });
+
+    confirmInput.addEventListener('input', () => {
+        checkMatch(true);
+    });
+
+    form.addEventListener('submit', (e) => {
+        username.value = username.value.trim();
+
+        const nameOk = username.value !== '';
+        username.classList.toggle('invalid', !nameOk);
+
+        const strengthOk = checkStrength();
+        const matchOk = checkMatch(true);
+
+        if (!nameOk || !strengthOk || !matchOk) {
+            e.preventDefault();
+            if (!nameOk) { username.focus(); }
+            else if (!strengthOk) { password.focus(); }
+            else { confirmInput.focus(); }
+            return;
+        }
+
+        submitBtn.disabled = true;
+    });
+
+    window.addEventListener('pageshow', () => { submitBtn.disabled = false; });
+
+    // 密码框右侧的显示/隐藏切换
+    document.querySelectorAll('.toggle-password').forEach((btn) => {
+        btn.addEventListener('click', () => {
+            const input = document.getElementById(btn.dataset.target);
+            const start = input.selectionStart;
+            const end = input.selectionEnd;
+            const show = input.type === 'password';
+
+            input.type = show ? 'text' : 'password';
+            btn.classList.toggle('is-visible', show);
+            btn.setAttribute('aria-pressed', String(show));
+            btn.setAttribute('aria-label', show ? '隐藏密码' : '显示密码');
+
+            // 点按钮会让输入框失焦，切完 type 把焦点和光标还回去
+            input.focus();
+            try {
+                if (start !== null) { input.setSelectionRange(start, end); }
+            } catch (e) { /* 个别浏览器不支持在 password 上设置选区 */ }
+        });
+    });
+
+    const messages = {
+        dup:     '该用户名已被注册',
+        empty:   '用户名和密码不能为空',
+        invalid: '用户名不能超过 64 个字符',
+        weak:    '密码需为 8~72 个字符，且包含大写字母、小写字母和数字',
+        match:   '两次输入的密码不一致！',
+        db:      '服务暂时不可用，请稍后再试'
+    };
+    const params = new URLSearchParams(location.search);
+    const code = params.get('error');
+    if (code && messages[code]) {
+        const box = document.getElementById('server_message');
+        box.textContent = messages[code];
+        box.hidden = false;
+
+        const typed = params.get('user');
+        if (typed) { username.value = typed; }
+
+        const focusMap = { empty: username, invalid: username, dup: username,
+                           weak: password, match: confirmInput };
+        if (focusMap[code]) { focusMap[code].focus(); }
+
+        if (code === 'dup' || code === 'invalid') { username.classList.add('invalid'); }
+    }
+})();
+</script>
+</body>
+</html>

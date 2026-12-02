@@ -11,6 +11,7 @@
         input { width:100%; padding:8px; box-sizing:border-box; }
         button { width:100%; padding:10px; margin-top:16px; }
         #msg { margin-top:12px; text-align:center; color:red; }
+        .footer { text-align:center;font-size: 13px; margin:16px 0 0; }
     </style>
 </head>
 <body>
@@ -22,11 +23,24 @@
     <input id="p" type="password" name="password">
     <button type="submit">登录</button>
     <p id="msg"></p>
+    <p class="footer">还没有账户？<a href="register.html">去注册</a></p>
 </form>
 
 <script>
-if (new URLSearchParams(location.search).get('error')) {
-    document.getElementById('msg').textContent = '用户名或密码错误';
+
+const params = new URLSearchParams(location.search);
+const msg = document.getElementById('msg');
+if (params.get('error')) {
+    msg.textContent = '用户名或密码错误';
+
+    const user = params.get('user');
+    if (user) {
+        document.getElementById('u').value = user;
+        document.getElementById('p').focus();
+    }
+} else if (params.get('registered')) {
+    msg.textContent = '注册成功，请登录';
+    msg.style.color = 'green';
 }
 </script>
 </body>
