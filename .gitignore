@@ -4,3 +4,4 @@ out/
 *.war
 .idea/
 *.patch
+.env

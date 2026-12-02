@@ -9,6 +9,8 @@ services:
       MARIADB_USER: groupwork
       MARIADB_PASSWORD: groupwork_pw
       MARIADB_ROOT_PASSWORD: root_pw
+    ports:
+      - "3307:3306"
     volumes:
       - db-data:/var/lib/mysql
     healthcheck:
