@@ -2,9 +2,23 @@
 FROM maven:3.9-eclipse-temurin-21 AS build
 WORKDIR /build
 COPY pom.xml ./
+# 先把依赖和插件下全，这一层只由 pom.xml 决定：CI 通过 registry cache
+# 能命中它，不必每次从空的 ~/.m2 重新拉，也就不会因为突发请求吃 429。
+# 注意不能用 --mount=type=cache：cache mount 的内容不会随 cache-to 导出，
+# 在 GitHub Actions 上等于每次都是冷启动。
+# 重试是因为 Maven Central 对匿名突发请求会短暂返回 429。
+RUN for i in 1 2 3; do \
+        mvn -B -ntp -DskipTests dependency:go-offline && break; \
+        [ "$i" = 3 ] && exit 1; \
+        sleep $((i * 15)); \
+    done
 COPY src/ src/
 COPY web/ web/
-RUN --mount=type=cache,target=/root/.m2 mvn -B -ntp -DskipTests package
+RUN for i in 1 2 3; do \
+        mvn -B -ntp -DskipTests package && break; \
+        [ "$i" = 3 ] && exit 1; \
+        sleep $((i * 15)); \
+    done
 
 # ---------- Stage 2: 运行时镜像（仅 Tomcat + headless JRE，不含数据库） ----------
 FROM debian:trixie-slim
