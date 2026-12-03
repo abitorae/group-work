@@ -24,21 +24,11 @@ metadata:
   labels:
     app: groupwork
 spec:
-  # A Kubernetes Pod has no `depends_on`. Start ordering is expressed with an
-  # init container that waits for the db to accept connections before the app
-  # container starts.
-  initContainers:
-    - name: wait-for-db
-      image: groupwork-db:latest
-      command:
-        - /bin/sh
-        - -c
-        - |
-          echo "Waiting for MariaDB on 127.0.0.1:3306 ..."
-          until mariadb-admin ping -h 127.0.0.1 -P 3306 -u root -proot_pw --silent; do
-            sleep 2
-          done
-          echo "MariaDB is ready."
+  # A Kubernetes Pod has no `depends_on`. MariaDB readiness is reported by probes
+  # on the db container rather than an init container: init containers must
+  # finish before any regular container starts, so a `wait-for-db` init container
+  # pinging 127.0.0.1:3306 would deadlock (the db container it waits for cannot
+  # start until the init container exits).
   containers:
     # db container — MariaDB, built from Dockerfile.db (mariadb:11 + db/schema.sql
     # seeded into /docker-entrypoint-initdb.d/).
@@ -59,6 +49,16 @@ spec:
       volumeMounts:
         - name: db-data
           mountPath: /var/lib/mysql
+      startupProbe:
+        exec:
+          command: ["mariadb-admin", "ping", "-h", "127.0.0.1", "-uroot", "-proot_pw"]
+        periodSeconds: 3
+        timeoutSeconds: 5
+        failureThreshold: 60
+      readinessProbe:
+        exec:
+          command: ["mariadb-admin", "ping", "-h", "127.0.0.1", "-uroot", "-proot_pw"]
+        periodSeconds: 5
     # app container — Tomcat10 + headless JRE, ROOT.war deployed, built from
     # Dockerfile.
     - name: app
