@@ -2,13 +2,15 @@
 
 > This README is in English. 中文版本见 [README.md](README.md)。
 
-A small Java login servlet (Jakarta Servlet 6.0, Tomcat 10) backed by MariaDB,
+A small Java login/registration servlet (Jakarta Servlet 6.0, Tomcat 10) backed by MariaDB,
 containerized and deployable with **docker-compose** or **podman kube play**.
 
 ## Features
 
 - Login form (`web/index.html`) + login servlet (`/login`) validating against MariaDB
+- Registration form (`web/register.html`) + servlet (`/register`) with server-side password policy (>=8 chars, upper/lower/digit, <=72 UTF-8 bytes) and BCrypt hashing
 - Welcome page (`web/home.html`) reached after a successful login
+- Shared error page (`web/error.html`, mapped in `web.xml` for 404 / 500 / uncaught exceptions)
 - Maven WAR build (`ROOT.war`, deployed as `/` on Tomcat 10)
 - Two images: app (`Dockerfile`, Tomcat + headless JRE) and db (`Dockerfile.db`, MariaDB 11 + seeded schema)
 - Two equivalent deployment paths: `docker-compose.yml` and `pod.yaml`
@@ -18,15 +20,18 @@ containerized and deployable with **docker-compose** or **podman kube play**.
 
 ```
 group-work/
-├── src/groupwork/login/   # Servlet (LoginServlet) + DB helper (DbUtil)
-├── web/                   # index.html, home.html, WEB-INF/web.xml
-├── db/schema.sql          # Idempotent schema + seed user (admin / 123456)
+├── src/groupwork/auth/    # Servlets (LoginServlet, RegisterServlet)
+├── src/groupwork/db/      # DB helper (Dao)
+├── web/                   # index.html, register.html, home.html, error.html, WEB-INF/web.xml
+├── db/schema.sql          # Idempotent schema + seed user admin (password stored as a BCrypt hash)
 ├── Dockerfile             # App image: Maven build → Tomcat 10 + headless JRE 21
 ├── Dockerfile.db          # DB image: mariadb:11 + db/schema.sql
 ├── docker-compose.yml     # db + app, healthcheck, DB_URL=jdbc:mariadb://db:3306/groupwork
-├── pod.yaml               # podman-native equivalent (Pod spec, init container waits for db)
+├── pod.yaml               # podman-native equivalent (Pod spec, probes check db readiness)
 ├── entrypoint.sh          # Execs catalina.sh run
-├── pom.xml                # Maven (war, Java 21, jakarta.servlet-api, mariadb-java-client)
+├── .env.example           # Environment variable template (compose does not read it)
+├── .dockerignore          # Build-context exclusions
+├── pom.xml                # Maven (war, Java 21, jakarta.servlet-api, mariadb-java-client, jbcrypt)
 ├── podman.md              # Podman usage notes
 └── .github/workflows/build.yml   # Build + push to GHCR (push to main + nightly)
 ```
@@ -39,16 +44,15 @@ group-work/
 ## Local build (non-container)
 
 ```sh
-mvn package        # -> target/ROOT.war
+mvn clean package  # -> target/ROOT.war
 ```
 
-The app connects to an **external** MariaDB configured via environment variables:
+The app reads the **external** MariaDB connection settings from environment variables **at runtime** (`mvn package` itself does not need them; defaults shown below):
 
 ```sh
 export DB_URL="jdbc:mariadb://127.0.0.1:3306/groupwork"
 export DB_USER="groupwork"
 export DB_PASSWORD="groupwork_pw"
-mvn package
 ```
 
 The app expects a `groupwork` database with a `users` table. Initialize it from `db/schema.sql`:
@@ -73,11 +77,11 @@ Teardown:
 docker compose down        # add -v to also drop the db-data volume
 ```
 
-**Credentials** come from `docker-compose.yml` (and `Dockerfile.db`): database/user `groupwork`, password `groupwork_pw`, seeded login `admin` / `123456`. Override via the env vars in the Configuration section.
+**Credentials** come from `docker-compose.yml` (and `Dockerfile.db`): database/user `groupwork`, password `groupwork_pw`, seeded login `admin` / `123456` (stored as a BCrypt hash in the database). Override via the env vars in the Configuration section.
 
 ## Run with Podman (kube play)
 
-`pod.yaml` mirrors `docker-compose.yml` as a single Pod (with an init container that waits for the db).
+`pod.yaml` mirrors `docker-compose.yml` as a single Pod. A Pod has no `depends_on`, and an init container cannot wait for the db of the same pod (it would deadlock), so db readiness is reported by `startupProbe` / `readinessProbe` on the db container.
 
 ```sh
 podman build -f Dockerfile    -t groupwork-app:latest .
@@ -102,6 +106,8 @@ The db is reached at `127.0.0.1:3306` **inside the pod** (containers share the p
 | `DB_USER`     | `groupwork`                                   | App / Db     | MariaDB application user           |
 | `DB_PASSWORD` | `groupwork_pw`                                | App / Db     | MariaDB application user password  |
 
+`docker compose` maps the database to host port `3307` (`3307:3306`), so a local DB client can connect to `localhost:3307`; containers still talk to each other over the service name `db:3306`. The `.env.example` file in the repo is only a template — compose does not read `.env` automatically.
+
 ## CI
 
 `.github/workflows/build.yml` builds the app image and pushes it to GHCR on every push to `main` and on a nightly cron (`0 2 * * *`):
@@ -112,7 +118,7 @@ ghcr.io/abitorae/group-work:latest
 
 ## Notes / known gaps
 
-- Passwords are stored **in plaintext** (`users.password VARCHAR(255)`, seed `admin/123456`) — should be hashed (e.g. BCrypt).
+- Passwords are stored as **BCrypt** hashes (`cost=10`); plaintext rows left by older builds are transparently upgraded on the first successful login.
 - No connection pooling; each login opens a `DriverManager` connection.
-- `web/WEB-INF/web.xml` is empty (servlet is registered via `@WebServlet`).
+- `web/WEB-INF/web.xml` only declares error pages (servlets are registered via `@WebServlet`).
 - `home.html` is a placeholder welcome page; no session/authorization is enforced after login.
