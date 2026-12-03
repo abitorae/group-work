@@ -12,15 +12,20 @@ import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.SQLException;
 
+import org.mindrot.jbcrypt.BCrypt;
+
 import groupwork.db.Dao;
 
 @WebServlet("/register")
 public class RegisterServlet extends HttpServlet {
     /** users.username is VARCHAR(64). */
     private static final int MAX_USERNAME_LENGTH = 64;
-    /** Lower bound matches the client-side rule; upper bound keeps future bcrypt hashing viable. */
+    /** Lower bound matches the client-side rule. */
     private static final int MIN_PASSWORD_LENGTH = 8;
-    private static final int MAX_PASSWORD_LENGTH = 72;
+    /** BCrypt only consumes the first 72 bytes; anything beyond is silently ignored. */
+    private static final int MAX_PASSWORD_BYTES = 72;
+    /** Cost factor: ~2^10 key expansions. Raise over time, never lower. */
+    private static final int BCRYPT_COST = 10;
     /** MySQL/MariaDB "Duplicate entry" error code, raised by uq_users_username. */
     private static final int ERR_DUP_ENTRY = 1062;
 
@@ -60,7 +65,7 @@ public class RegisterServlet extends HttpServlet {
                 // instead of SELECT-then-INSERT avoids the race between the two.
                 redirectBack(resp, req, "dup", username);
             } else {
-                log("Register INSERT failed: username=" + username + ", " + e.getMessage(), e);
+                log("Register INSERT failed: username=" + username + ", " + e);
                 redirectBack(resp, req, "db", username);
             }
             return;
@@ -74,24 +79,36 @@ public class RegisterServlet extends HttpServlet {
         resp.sendRedirect(req.getContextPath() + "/register.html");
     }
 
-    private void insertUser(String username, String password) throws SQLException {
+    private void insertUser(String username, String rawPassword) throws SQLException {
+        // Hashing happens before the statement so the plaintext never reaches the DB.
+        String hash = BCrypt.hashpw(rawPassword, BCrypt.gensalt(BCRYPT_COST));
         String sql = "INSERT INTO users (username, password) VALUES (?, ?)";
         try (Connection conn = Dao.getConnection();
              PreparedStatement stmt = conn.prepareStatement(sql)
         ) {
             stmt.setString(1, username);
-            stmt.setString(2, password);
+            stmt.setString(2, hash);
             stmt.executeUpdate();
         }
     }
 
     /**
-     * Same rules as the client-side checklist: 8-72 characters, with at least
-     * one uppercase letter, one lowercase letter and one digit. Symbols are allowed.
+     * Same rules as the client-side checklist: at least 8 characters, at most
+     * 72 UTF-8 bytes, with at least one uppercase letter, one lowercase letter
+     * and one digit. Symbols are allowed.
      * Re-checked here because the browser checks can be bypassed entirely.
      */
     private static boolean meetsPasswordPolicy(String password) {
-        if (password.length() < MIN_PASSWORD_LENGTH || password.length() > MAX_PASSWORD_LENGTH) {
+        if (password.length() < MIN_PASSWORD_LENGTH) {
+            return false;
+        }
+        // BCrypt truncates at 72 bytes; reject instead of storing a hash that a
+        // longer password sharing the same prefix would also match. NUL bytes are
+        // rejected because BCrypt implementations treat them as end-of-string.
+        if (password.indexOf('\0') >= 0) {
+            return false;
+        }
+        if (password.getBytes(StandardCharsets.UTF_8).length > MAX_PASSWORD_BYTES) {
             return false;
         }
         boolean upper = false, lower = false, digit = false;

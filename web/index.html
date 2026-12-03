@@ -31,7 +31,10 @@
 const params = new URLSearchParams(location.search);
 const msg = document.getElementById('msg');
 if (params.get('error')) {
-    msg.textContent = '用户名或密码错误';
+    // 'db' means the servlet could not reach the database; do not blame the password.
+    msg.textContent = params.get('error') === 'db'
+        ? '服务暂时不可用，请稍后再试'
+        : '用户名或密码错误';
 
     const user = params.get('user');
     if (user) {
