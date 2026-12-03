@@ -107,7 +107,7 @@ podman kube down pod.yaml
 `.github/workflows/build.yml` 在每次 push 到 `main` 以及每日定时任务（`0 2 * * *`）时构建应用镜像并推送到 GHCR：
 
 ```
-ghcr.io/<owner>/group-work:latest
+ghcr.io/abitorae/group-work:latest
 ```
 
 ## 说明 / 已知不足

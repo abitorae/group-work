@@ -107,7 +107,7 @@ The db is reached at `127.0.0.1:3306` **inside the pod** (containers share the p
 `.github/workflows/build.yml` builds the app image and pushes it to GHCR on every push to `main` and on a nightly cron (`0 2 * * *`):
 
 ```
-ghcr.io/<owner>/group-work:latest
+ghcr.io/abitorae/group-work:latest
 ```
 
 ## Notes / known gaps
