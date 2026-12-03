@@ -1,6 +1,25 @@
 # ---------- Stage 1: 用 Maven 编译打包 ----------
 FROM maven:3.9-eclipse-temurin-21 AS build
 WORKDIR /build
+
+# Maven Central 会按出口 IP 限流（HTTP 429），GitHub Actions 的共享 runner
+# 很容易中招且会持续几分钟。传了 MAVEN_MIRROR_URL 才写 settings.xml 改走镜像，
+# 不传则保持官方 Central，本地构建行为不变。
+ARG MAVEN_MIRROR_URL=""
+RUN if [ -n "$MAVEN_MIRROR_URL" ]; then \
+        mkdir -p /root/.m2 && \
+        printf '%s\n' \
+            '<settings>' \
+            '  <mirrors>' \
+            '    <mirror>' \
+            '      <id>central-mirror</id>' \
+            "      <url>${MAVEN_MIRROR_URL}</url>" \
+            '      <mirrorOf>central</mirrorOf>' \
+            '    </mirror>' \
+            '  </mirrors>' \
+            '</settings>' > /root/.m2/settings.xml; \
+    fi
+
 COPY pom.xml ./
 # 先把依赖和插件下全，这一层只由 pom.xml 决定：CI 通过 registry cache
 # 能命中它，不必每次从空的 ~/.m2 重新拉，也就不会因为突发请求吃 429。

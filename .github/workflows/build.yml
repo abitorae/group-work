@@ -33,6 +33,10 @@ jobs:
           context: .
           file: ./Dockerfile
           push: true
+          # Maven Central 对 GitHub runner 的出口 IP 会限流（429），CI 改走
+          # Google 的官方 Central 镜像；本地构建不传这个参数，仍用官方源。
+          build-args: |
+            MAVEN_MIRROR_URL=https://maven-central.storage-download.googleapis.com/maven2/
           tags: |
             ghcr.io/${{ github.repository_owner }}/group-work:latest
           cache-from: type=registry,ref=ghcr.io/${{ github.repository_owner }}/tomcat-mariadb-login:cache
