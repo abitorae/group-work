@@ -1,27 +1,116 @@
 <!DOCTYPE html>
-<html lang="zh">
+<html lang="zh-CN" data-type="software" data-radius="soft" data-buttons="solid" data-motion>
 <head>
     <meta charset="utf-8">
-    <title>主页</title>
-    <style>
-        body { font-family: sans-serif; display:flex; justify-content:center; padding-top:100px; }
-        .card { border:1px solid #ccc; padding:24px; width:280px; border-radius:8px; text-align:center; }
-        a { display:inline-block; margin-top:16px; }
-    </style>
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+    <title data-i18n="title_home">主页 · 校园图书馆</title>
+    <meta name="description" content="登录后的校园图书馆读者主页。">
+    <meta name="site-kind" content="software">
+    <meta name="page-type" content="software">
+    <meta name="theme-color" content="#f3ede0">
+    <link rel="icon" type="image/x-icon" href="/favicon.ico">
+    <link rel="stylesheet" href="/assets/system.css">
+    <link rel="stylesheet" href="/assets/motion.css">
+    <link rel="stylesheet" href="/css/main.css">
+    <script>document.documentElement.classList.add('m-enter');setTimeout(()=>document.documentElement.classList.add('m-enter-done'),700)</script>
 </head>
 <body>
-<div class="card">
-    <h2 id="welcome">登录成功</h2>
-    <p>主页有待开发</p>
-    <a href="index.html">退出登录</a>
-</div>
+<header class="nav">
+    <div class="wrap nav__bar">
+        <a class="skip-link" href="#main" data-i18n="skip">跳到主要内容</a>
+        <a class="nav__logo" href="/index.html">
+            <svg class="brand-mark" viewBox="0 0 32 32" fill="currentColor" aria-hidden="true" focusable="false">
+                <path d="M14.6 7.4C12.2 5.5 8.3 4.6 4 4.9v18.9c4.2-.3 8.1.5 10.6 2.3V7.4Z"></path>
+                <path d="M17.4 7.4C19.8 5.5 23.7 4.6 28 4.9v18.9c-4.2-.3-8.1.5-10.6 2.3V7.4Z"></path>
+                <rect x="3" y="27" width="26" height="1.6" rx=".8"></rect>
+            </svg><span data-i18n="brand">校园图书馆</span>
+        </a>
+        <div class="nav__actions">
+            <span class="nav-label" data-i18n="nav_signed_in">已登录</span>
+            <div class="lang-toggle" role="group" aria-label="语言 / Language" data-i18n-attr="aria-label:lang_group">
+                <button type="button" class="lang-toggle__btn" data-lang-toggle="zh" aria-pressed="true" lang="zh-CN">中文</button>
+                <button type="button" class="lang-toggle__btn" data-lang-toggle="en" aria-pressed="false" lang="en">EN</button>
+            </div>
+        </div>
+    </div>
+</header>
 
+<main id="main">
+    <section class="hero hero--auth" id="auth-main" data-enter aria-labelledby="welcome">
+        <div class="wrap">
+            <div class="hero-text workspace">
+                <header class="workspace__head">
+                    <div>
+                        <p class="hero-kicker" data-i18n="home_kicker">校园图书馆 · 读者主页</p>
+                        <h1 id="welcome" class="hero-title workspace__welcome">登录成功</h1>
+                        <p class="hero-lead" data-i18n="home_lead">您的图书馆服务主页：馆藏检索、我的借阅与活动公告。</p>
+                    </div>
+                    <a class="btn btn--secondary" href="index.html" data-i18n="btn_logout">退出登录</a>
+                </header>
+
+                <div class="workspace__grid">
+                    <article class="shelf-card">
+                        <svg class="shelf-card__icon" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                             stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                            <circle cx="10.5" cy="10.5" r="6.5"></circle>
+                            <path d="m20 20-4.9-4.9"></path>
+                            <path d="M8 9.5h5M8 12h3"></path>
+                        </svg>
+                        <h2 class="shelf-card__title" data-i18n="card_search_title">馆藏检索</h2>
+                        <p class="shelf-card__desc" data-i18n="card_search_desc">按书名、著者、主题或索书号检索馆藏。</p>
+                        <span class="shelf-card__tag" data-i18n="tag_coming_soon">即将开放</span>
+                    </article>
+
+                    <article class="shelf-card">
+                        <svg class="shelf-card__icon" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                             stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                            <path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H20v15H6.5A2.5 2.5 0 0 0 4 20.5z"></path>
+                            <path d="M4 20.5A2.5 2.5 0 0 1 6.5 18H20v3H6.5"></path>
+                            <path d="M9 8h6M9 11h4"></path>
+                        </svg>
+                        <h2 class="shelf-card__title" data-i18n="card_loans_title">我的借阅</h2>
+                        <p class="shelf-card__desc" data-i18n="card_loans_desc">查看当前借阅与到期日期，在线办理续借。</p>
+                        <span class="shelf-card__tag" data-i18n="tag_coming_soon">即将开放</span>
+                    </article>
+
+                    <article class="shelf-card">
+                        <svg class="shelf-card__icon" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                             stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                            <path d="M4 4v16"></path>
+                            <path d="M4 20h16"></path>
+                            <path d="M8.5 17v-4.5M12.5 17V8.5M16.5 17v-2.5"></path>
+                        </svg>
+                        <h2 class="shelf-card__title" data-i18n="card_stats_title">活动与公告</h2>
+                        <p class="shelf-card__desc" data-i18n="card_stats_desc">图书馆讲座、展览与开放时间的最新通知。</p>
+                        <span class="shelf-card__tag" data-i18n="tag_coming_soon">即将开放</span>
+                    </article>
+                </div>
+            </div>
+        </div>
+    </section>
+</main>
+
+<script type="module" src="/assets/system.js"></script>
+<script type="module" src="/assets/motion.js"></script>
+<script src="/assets/i18n.js"></script>
 <script>
-// LoginServlet 登录成功后跳转到本页并带上 ?user=用户名
-const user = new URLSearchParams(location.search).get('user');
-if (user) {
-    document.getElementById('welcome').textContent = `登录成功，欢迎 ${user}`;
-}
+(function () {
+    'use strict';
+    // LoginServlet 登录成功后跳转到本页并带上 ?user=用户名
+    const user = new URLSearchParams(location.search).get('user');
+    const welcome = document.getElementById('welcome');
+
+    function render() {
+        if (user) {
+            welcome.textContent = I18N.t('home_welcome_user').split('{user}').join(user);
+        } else {
+            welcome.textContent = I18N.t('home_welcome');
+        }
+    }
+
+    render();
+    document.addEventListener('langchange', render);
+})();
 </script>
 </body>
 </html>

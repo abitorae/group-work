@@ -1,0 +1,539 @@
+/* ============================================================
+   校园图书馆 (Campus Library) — shared stylesheet for the library
+   management system's four pages.
+   Built on the design-taste system (assets/system.css + assets/motion.css).
+   Palette: scholarly archival — deep library green + oxblood on warm
+   paper/cream. Type: display serif for headings (system serif stack,
+   CJK serif fallback), system-ui sans for body. No CDN, no webfont.
+   One system across all four pages: flat grounds, one button style,
+   one card style, quiet micro-interactions, hero entrance once on load.
+   ============================================================ */
+
+:root {
+  /* archival palette: deep library green on warm paper */
+  --p-bg: #f3ede0; --p-surface: #e8dfcd; --p-ink: #1c2a23; --p-muted: #58655b;
+  --p-accent: #1d4d3b; --p-accent-ink: #f7f2e6; --p-action: #1d4d3b; --p-action-ink: #f7f2e6;
+  --p-inv-bg: #15241c; --p-inv-surface: #1e3328; --p-inv-ink: #f2ebdc; --p-inv-muted: #a6b2a6;
+  --p-inv-accent: #e4d9c0; --p-inv-accent-ink: #15241c; --p-inv-action: #e4d9c0; --p-inv-action-ink: #15241c;
+
+  /* scholarly display serif for headings; system-ui sans for body; mono kept
+     only for tiny archival labels (call numbers, EST. lines) */
+  --font-display: "Source Serif 4", "Source Serif Pro", Georgia, "Noto Serif SC", "Songti SC", "STSong", "SimSun", serif;
+  --font-text: system-ui, -apple-system, "Segoe UI", "Noto Sans SC", "PingFang SC", "Microsoft YaHei", sans-serif;
+  --font-mono: ui-monospace, "SFMono-Regular", Menlo, Consolas, "Noto Sans Mono CJK SC", monospace;
+  --display-weight: 500;
+  --display-tracking: 0.01em;
+
+  /* app status colours (WCAG AA on the card's warm white and the page ground) */
+  --danger: #9a2b1f;
+  --success: #24643d;
+
+  /* the auth card */
+  --card-bg: #fbf7ee;
+  --card-line: #e2d8c3;
+  --card-shadow: 0 1px 2px rgba(28, 42, 35, .05), 0 20px 44px -24px rgba(28, 42, 35, .22);
+
+  /* decorative secondary tones (book spines only — never text) */
+  --ochre: #a97c3f;
+  --oxblood: #9a2b1f;
+}
+
+/* crisper, catalogue-card radii (overrides the kit's soft set) */
+html[data-radius="soft"] { --r-sm: 5px; --r-md: 9px; --r-lg: 14px; --r-btn: 6px; }
+
+/* ---------------------------------------------------------------- nav detail
+   A quiet archival header: brand mark + name in serif, a letterspaced account
+   label, and a double hairline under the bar. */
+.nav { box-shadow: 0 3px 0 -2px var(--line); }
+.nav__logo { font-family: var(--font-display); font-weight: 500; letter-spacing: -0.01em; }
+.nav__logo .brand-mark { width: 24px; height: 24px; color: var(--accent); }
+.nav-label {
+  font: 500 12px/1 var(--font-text);
+  letter-spacing: .16em;
+  text-transform: uppercase;
+  color: var(--muted);
+  white-space: nowrap;
+}
+.nav__actions { margin-left: auto; }
+@media (max-width: 479px) { .nav-label { display: none; } }
+
+/* ---------------------------------------------------------------- hero split
+   The kit's hero is exactly the first screen. Inside its .hero-text this page
+   puts one split: the words (kicker, h1, lead, a catalogue card, a spec row) on
+   the left, the single auth card on the right. The card is the hero: it enters
+   once on load (motion.js, .hero[data-enter]). */
+.auth-split {
+  height: 100%;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 520px);
+  gap: 24px;
+  align-items: start;
+}
+.hero-copy {
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-start;
+  gap: 18px;
+  min-width: 0;
+}
+.hero-kicker {
+  font: 500 12px/1 var(--font-text);
+  letter-spacing: .18em;
+  text-transform: uppercase;
+  color: var(--accent);
+}
+.hero-title {
+  font-size: clamp(34px, 3.2vw, 50px);
+  line-height: 1.12;
+  letter-spacing: var(--display-tracking);
+  font-weight: var(--display-weight);
+  font-family: var(--font-display);
+  color: var(--ink);
+  text-box: trim-start cap alphabetic;
+}
+.hero-lead {
+  font-size: 16px;
+  line-height: 1.65;
+  color: var(--muted);
+  max-width: 40ch;
+}
+@media (max-width: 1023px) {
+  .auth-split { grid-template-columns: minmax(0, 1fr); height: auto; gap: 28px; }
+  .hero-copy { gap: 14px; }
+  .auth-card { width: 100%; max-width: 440px; }
+}
+
+/* ---------------------------------------------------------------- catalogue card
+   A card-catalogue card: the institution name, an EST. line, a one-line mission,
+   a call number and a quiet row of book spines. Decorative (aria-hidden). */
+.catalogue-card {
+  position: relative;
+  width: 100%;
+  min-height: clamp(240px, 34vh, 360px);
+  display: flex;
+  flex-direction: column;
+  background: var(--card-bg);
+  border: 1px solid var(--card-line);
+  border-radius: var(--r-md);
+  box-shadow: var(--card-shadow);
+  padding: 18px 20px 16px;
+  overflow: hidden;
+}
+.catalogue-card::before {
+  content: "";
+  position: absolute;
+  inset: 5px;
+  border: 1px solid color-mix(in oklab, var(--ink) 7%, transparent);
+  border-radius: calc(var(--r-md) - 4px);
+  pointer-events: none;
+}
+.catalogue-card__top {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 12px;
+}
+.catalogue-card__label {
+  font: 500 11px/1 var(--font-text);
+  letter-spacing: .16em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.catalogue-card__no {
+  font: 500 11px/1 var(--font-mono);
+  letter-spacing: .08em;
+  color: var(--accent);
+}
+.catalogue-card__rule { height: 1px; margin: 12px 0 16px; background: var(--card-line); }
+.catalogue-card__body { display: flex; align-items: center; gap: 14px; }
+.catalogue-card__mark { width: 44px; height: 44px; color: var(--accent); flex: none; }
+.catalogue-card__name {
+  margin: 0;
+  font: 500 26px/1.1 var(--font-display);
+  letter-spacing: -0.01em;
+  color: var(--ink);
+}
+.catalogue-card__latin {
+  margin: 5px 0 0;
+  font: 500 10px/1 var(--font-text);
+  letter-spacing: .34em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.catalogue-card__mission {
+  margin: 16px 0 0;
+  font-size: 14px;
+  line-height: 1.6;
+  color: var(--muted);
+  max-width: 34ch;
+}
+.spines { display: flex; align-items: flex-end; gap: 4px; margin-top: auto; padding-top: 18px; }
+.spines i { display: block; width: 9px; border-radius: 2px 2px 0 0; background: var(--c, var(--accent)); }
+.spines i:nth-child(1) { height: 34px; --c: #1d4d3b; }
+.spines i:nth-child(2) { height: 46px; --c: #a97c3f; }
+.spines i:nth-child(3) { height: 30px; --c: #9a2b1f; }
+.spines i:nth-child(4) { height: 40px; --c: #3a5a4a; }
+.spines i:nth-child(5) { height: 26px; --c: #7a6a4a; }
+.spines i:nth-child(6) { height: 36px; --c: #1d4d3b; }
+.spines i:nth-child(7) { height: 30px; --c: #a97c3f; }
+.catalogue-card__meta {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid var(--card-line);
+  font: 500 11px/1 var(--font-mono);
+  letter-spacing: .06em;
+  color: var(--muted);
+}
+.catalogue-card__meta b { font-weight: 600; color: var(--ink); }
+
+/* spec row — a hard fact on the first screen */
+.spec-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 28px;
+  margin: 0;
+  padding-top: 16px;
+  border-top: 1px solid var(--line);
+}
+.spec-row div { display: grid; gap: 4px; }
+.spec-row dt { font-size: 12px; color: var(--muted); }
+.spec-row dd {
+  margin: 0;
+  font: 500 20px/1 var(--font-display);
+  color: var(--ink);
+}
+@media (max-width: 1023px) { .spec-row { display: none; } }
+
+/* ---------------------------------------------------------------- the card */
+.auth-card {
+  background: var(--card-bg);
+  border: 1px solid var(--card-line);
+  border-radius: var(--r-lg);
+  box-shadow: var(--card-shadow);
+  padding: 32px 30px 28px;
+  width: 100%;
+  max-width: none;
+  justify-self: stretch;
+}
+@media (max-width: 1023px) { .auth-card { max-width: 440px; justify-self: start; } }
+@media (max-width: 639px) {
+  .auth-card { padding: 26px 22px 24px; }
+  .hero-kicker, .hero-lead, .card-kicker { display: none; }
+  .catalogue-card { min-height: 180px; padding: 14px; }
+  .hero-copy { gap: 12px; }
+}
+.card-kicker {
+  font: 500 12px/1 var(--font-text);
+  letter-spacing: .16em;
+  text-transform: uppercase;
+  color: var(--muted);
+  margin-bottom: 16px;
+}
+.auth-title {
+  font-size: clamp(24px, 2.2vw, 30px);
+  line-height: 1.16;
+  letter-spacing: var(--display-tracking);
+  font-family: var(--font-display);
+  color: var(--ink);
+}
+.auth-lead {
+  margin-top: 10px;
+  color: var(--muted);
+  font-size: 15px;
+  line-height: 1.55;
+}
+
+/* ---------------------------------------------------------------- form fields */
+.auth-field { display: grid; gap: 7px; margin-top: 16px; }
+.auth-field label {
+  font-size: 13px;
+  font-weight: 500;
+  letter-spacing: .01em;
+  color: var(--ink);
+}
+.auth-card input {
+  width: 100%;
+  height: 48px;
+  padding: 0 14px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-btn);
+  background: #fffdf7;
+  color: var(--ink);
+  font: 400 16px/1.4 var(--font-text);
+  transition: border-color var(--dur) var(--ease), box-shadow var(--dur) var(--ease);
+}
+.auth-card input::placeholder { color: var(--muted); }
+.auth-card input.invalid,
+.auth-card input[aria-invalid="true"] { border-color: var(--danger); }
+
+/* password field + show/hide toggle */
+.pw { position: relative; }
+.pw input { padding-right: 52px; }
+.toggle-password {
+  position: absolute;
+  top: 50%;
+  right: 6px;
+  transform: translateY(-50%);
+  width: 40px;
+  height: 40px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  border-radius: var(--r-btn);
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  transition: color var(--dur) var(--ease), background var(--dur) var(--ease);
+}
+.toggle-password:hover { color: var(--ink); background: var(--p-surface); }
+.toggle-password.is-visible { color: var(--accent); }
+
+/* password checklist */
+.pw-rules {
+  list-style: none;
+  margin: 10px 0 0;
+  padding: 0;
+  display: grid;
+  gap: 6px;
+}
+.pw-rules li {
+  position: relative;
+  padding-left: 22px;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--muted);
+}
+.pw-rules li::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 4px;
+  width: 13px;
+  height: 13px;
+  border: 1.5px solid var(--line-strong);
+  border-radius: 50%;
+}
+.pw-rules li.ok { color: var(--success); }
+.pw-rules li.ok::before {
+  border-color: var(--success);
+  background: var(--success);
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='M2.5 6.2 5 8.6 9.5 3.6' fill='none' stroke='%23fff' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  background-size: 9px;
+  background-position: center;
+  background-repeat: no-repeat;
+}
+
+/* mismatch + server notices */
+#password_mismatch_notification,
+#server_message {
+  margin-top: 12px;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--danger);
+}
+
+/* ---------------------------------------------------------------- buttons
+   One button style. The focus ring is the kit's (:focus-visible outline), never
+   a faint shadow of our own. */
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 48px;
+  padding: 0 20px;
+  border-radius: var(--r-btn);
+  border: 1px solid transparent;
+  font: 500 15px/1 var(--font-text);
+  cursor: pointer;
+  transition: transform var(--dur) var(--ease), background var(--dur) var(--ease);
+}
+.btn:active { transform: translateY(1px); }
+.btn--primary {
+  background: var(--p-action);
+  color: var(--p-action-ink);
+}
+.btn--primary:hover { background: color-mix(in oklab, var(--p-action) 92%, #000); }
+.btn--secondary {
+  background: var(--card-bg);
+  color: var(--ink);
+  border-color: var(--line-strong);
+}
+.btn--secondary:hover { background: var(--p-surface); }
+.auth-card .btn { width: 100%; margin-top: 22px; }
+
+/* ---------------------------------------------------------------- messages */
+.msg {
+  margin-top: 14px;
+  font-size: 14px;
+  line-height: 1.5;
+  color: var(--danger);
+}
+.msg--success { color: var(--success); }
+.noscript-note {
+  margin-top: 14px;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--muted);
+}
+
+/* ---------------------------------------------------------------- error copy */
+.error-copy {
+  margin-top: 12px;
+  color: var(--muted);
+  line-height: 1.7;
+  font-size: 15px;
+}
+
+/* ---------------------------------------------------------------- card footer link */
+.auth-footer {
+  margin-top: 16px;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+  font-size: 14px;
+  line-height: 1.5;
+  color: var(--muted);
+}
+.auth-footer a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  padding: 0 4px;
+  color: var(--accent);
+  font-weight: 500;
+}
+
+/* ---------------------------------------------------------------- footer */
+.footer { padding-block: 16px; }
+.footer__legal p {
+  margin: 0;
+  font-size: 14px;
+  color: var(--muted);
+}
+.footer__legal a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  padding: 0 4px;
+  color: var(--accent);
+  font-weight: 500;
+}
+
+/* ---------------------------------------------------------------- home workspace
+   Post-login placeholder: a welcome head (kept exactly as the audit requires)
+   and three quiet shelf cards. */
+.workspace {
+  display: flex;
+  flex-direction: column;
+  gap: clamp(24px, 4vh, 40px);
+  min-height: 100%;
+}
+.workspace__head {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 24px;
+  flex-wrap: wrap;
+}
+.workspace__head .hero-kicker { margin-bottom: 14px; }
+.workspace__welcome { font-size: clamp(30px, 3vw, 44px); }
+.workspace__grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 16px;
+}
+@media (max-width: 1023px) { .workspace__grid { grid-template-columns: 1fr; } }
+.shelf-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  background: var(--card-bg);
+  border: 1px solid var(--card-line);
+  border-radius: var(--r-md);
+  box-shadow: 0 1px 2px rgba(28, 42, 35, .05);
+  padding: 22px 20px 20px;
+}
+.shelf-card::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 20px;
+  right: 20px;
+  height: 2px;
+  background: var(--accent);
+  border-radius: 0 0 2px 2px;
+}
+.shelf-card__icon { width: 26px; height: 26px; color: var(--accent); }
+.shelf-card__title {
+  margin: 0;
+  font: 500 19px/1.2 var(--font-display);
+  color: var(--ink);
+}
+.shelf-card__desc {
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.6;
+  color: var(--muted);
+}
+.shelf-card__tag {
+  align-self: flex-start;
+  margin-top: 4px;
+  font: 500 11px/1 var(--font-text);
+  letter-spacing: .08em;
+  color: var(--accent);
+  background: color-mix(in oklab, var(--accent) 9%, var(--card-bg));
+  border: 1px solid color-mix(in oklab, var(--accent) 22%, transparent);
+  border-radius: 999px;
+  padding: 5px 10px;
+}
+
+/* ---------------------------------------------------------------- language switch
+   A small 中文/EN pill in the nav, next to the account label. The active language
+   is filled with the accent colour; the inactive one stays muted. WCAG AA holds in
+   both states (deep green on cream, muted green on cream). */
+.nav__actions {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+.lang-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px;
+  border: 1px solid var(--line-strong);
+  border-radius: 999px;
+  background: var(--p-surface);
+  flex: none;
+}
+.lang-toggle__btn {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font: 500 11px/1 var(--font-text);
+  letter-spacing: .08em;
+  text-transform: uppercase;
+  padding: 6px 9px;
+  border-radius: 999px;
+  cursor: pointer;
+  min-width: 34px;
+  transition: background .18s, color .18s;
+}
+.lang-toggle__btn[lang="zh-CN"] { letter-spacing: .04em; }
+.lang-toggle__btn:hover { color: var(--ink); }
+.lang-toggle__btn[aria-pressed="true"] {
+  background: var(--p-accent);
+  color: var(--p-accent-ink);
+}
+.lang-toggle__btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+/* The kit hides non-primary nav actions below 1023px; keep the language switch
+   visible at every size (the account label itself is hidden below 480px). */
+@media (max-width: 1023px) {
+  .nav:not(.is-open) .nav__actions > .lang-toggle { display: inline-flex; }
+}

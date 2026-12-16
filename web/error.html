@@ -1,24 +1,92 @@
 <!DOCTYPE html>
-<html lang="zh">
+<html lang="zh-CN" data-type="software" data-radius="soft" data-buttons="solid" data-motion>
 <head>
     <meta charset="utf-8">
-    <title>出错了 :-(</title>
-    <style>
-        body { font-family: sans-serif; display:flex; justify-content:center; padding-top:100px; }
-        .card { border:1px solid #ccc; padding:24px; width:320px; border-radius:8px; text-align:center; }
-        h2 { margin:0 0 12px; }
-        p { margin:0; color:#666; line-height:1.6; }
-        .links { margin-top:20px; font-size:14px; }
-        .links a { margin:0 8px; }
-    </style>
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+    <title data-i18n="title_error">出错了 :-(</title>
+    <meta name="description" content="请求的页面不存在，或服务暂时不可用。">
+    <meta name="site-kind" content="software">
+    <meta name="page-type" content="software">
+    <meta name="theme-color" content="#f3ede0">
+    <link rel="icon" type="image/x-icon" href="/favicon.ico">
+    <link rel="stylesheet" href="/assets/system.css">
+    <link rel="stylesheet" href="/assets/motion.css">
+    <link rel="stylesheet" href="/css/main.css">
+    <script>document.documentElement.classList.add('m-enter');setTimeout(()=>document.documentElement.classList.add('m-enter-done'),700)</script>
 </head>
 <body>
-<div class="card">
-    <h2>出错了</h2>
-    <p>请求的页面不存在，<br>或服务暂时不可用。</p>
-    <div class="links">
-        <a href="/index.html">返回登录页</a>
+<header class="nav">
+    <div class="wrap nav__bar">
+        <a class="skip-link" href="#main" data-i18n="skip">跳到主要内容</a>
+        <a class="nav__logo" href="/index.html">
+            <svg class="brand-mark" viewBox="0 0 32 32" fill="currentColor" aria-hidden="true" focusable="false">
+                <path d="M14.6 7.4C12.2 5.5 8.3 4.6 4 4.9v18.9c4.2-.3 8.1.5 10.6 2.3V7.4Z"></path>
+                <path d="M17.4 7.4C19.8 5.5 23.7 4.6 28 4.9v18.9c-4.2-.3-8.1.5-10.6 2.3V7.4Z"></path>
+                <rect x="3" y="27" width="26" height="1.6" rx=".8"></rect>
+            </svg><span data-i18n="brand">校园图书馆</span>
+        </a>
+        <div class="nav__actions">
+            <span class="nav-label" data-i18n="nav_notice">页面提示</span>
+            <div class="lang-toggle" role="group" aria-label="语言 / Language" data-i18n-attr="aria-label:lang_group">
+                <button type="button" class="lang-toggle__btn" data-lang-toggle="zh" aria-pressed="true" lang="zh-CN">中文</button>
+                <button type="button" class="lang-toggle__btn" data-lang-toggle="en" aria-pressed="false" lang="en">EN</button>
+            </div>
+        </div>
     </div>
-</div>
+</header>
+
+<main id="main">
+    <section class="hero hero--auth" id="auth-main" data-enter aria-labelledby="error-title">
+        <div class="wrap">
+            <div class="hero-text auth-split">
+                <div class="hero-copy">
+                <p class="hero-kicker" data-i18n="error_kicker">校园图书馆 · 馆藏卡片</p>
+                <h1 class="hero-title" data-i18n="error_hero_title">这条记录不在馆藏中</h1>
+                <p class="hero-lead" data-i18n="error_hero_lead">这个地址没有内容，或者服务暂时不可用。</p>
+
+                <div class="catalogue-card" aria-hidden="true">
+                    <div class="catalogue-card__top">
+                        <span class="catalogue-card__label" data-i18n="error_card_label">馆藏卡片</span>
+                        <span class="catalogue-card__no">404 · 000</span>
+                    </div>
+                    <div class="catalogue-card__rule"></div>
+                    <div class="catalogue-card__body">
+                        <svg class="catalogue-card__mark brand-mark" viewBox="0 0 32 32" fill="currentColor" focusable="false">
+                            <path d="M14.6 7.4C12.2 5.5 8.3 4.6 4 4.9v18.9c4.2-.3 8.1.5 10.6 2.3V7.4Z"></path>
+                            <path d="M17.4 7.4C19.8 5.5 23.7 4.6 28 4.9v18.9c-4.2-.3-8.1.5-10.6 2.3V7.4Z"></path>
+                            <rect x="3" y="27" width="26" height="1.6" rx=".8"></rect>
+                        </svg>
+                        <div>
+                            <p class="catalogue-card__name" data-i18n="error_record_name">未找到记录</p>
+                            <p class="catalogue-card__latin">No Record Found</p>
+                        </div>
+                    </div>
+                    <p class="catalogue-card__mission" data-i18n="error_mission">这个索书号下没有对应的馆藏记录，或资料已暂时下架。</p>
+                    <div class="spines"><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
+                    <div class="catalogue-card__meta">
+                        <span data-i18n="dept">读者服务 · 借阅与归还</span>
+                    </div>
+                </div>
+
+                <dl class="spec-row">
+                    <div><dt data-i18n="spec_error_label">错误码</dt><dd>404 / 500</dd></div>
+                    <div><dt data-i18n="spec_advice_label">建议</dt><dd data-i18n="spec_advice_value">稍后重试</dd></div>
+                </dl>
+                </div>
+
+                <div class="auth-card">
+                <p class="card-kicker" data-i18n="error_card_kicker">页面提示</p>
+                <h2 id="error-title" class="auth-title" data-i18n="error_title">出错了</h2>
+                <p class="error-copy" data-i18n="error_copy">请求的页面不存在，或服务暂时不可用。</p>
+                <a class="btn btn--primary" href="/index.html" data-i18n="btn_back">返回登录页</a>
+            </div>
+            </div>
+        </div>
+    </section>
+</main>
+
+<script type="module" src="/assets/system.js"></script>
+<script type="module" src="/assets/motion.js"></script>
+<script src="/assets/i18n.js"></script>
 </body>
 </html>

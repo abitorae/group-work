@@ -1,50 +1,139 @@
 <!DOCTYPE html>
-<html lang="zh">
+<html lang="zh-CN" data-type="software" data-radius="soft" data-buttons="solid" data-motion>
 <head>
     <meta charset="utf-8">
-    <title>登录</title>
-    <style>
-        body { font-family: sans-serif; display:flex; justify-content:center; padding-top:100px; }
-        form { border:1px solid #ccc; padding:24px; width:280px; border-radius:8px; }
-        h2 { text-align:center; }
-        label { display:block; margin:8px 0 4px; }
-        input { width:100%; padding:8px; box-sizing:border-box; }
-        button { width:100%; padding:10px; margin-top:16px; }
-        #msg { margin-top:12px; text-align:center; color:red; }
-        .footer { text-align:center;font-size: 13px; margin:16px 0 0; }
-    </style>
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+    <title data-i18n="title_login">登录 · 校园图书馆</title>
+    <meta name="description" content="使用读者账户登录校园图书馆，查询馆藏与管理借阅。">
+    <meta name="site-kind" content="software">
+    <meta name="page-type" content="software">
+    <meta name="theme-color" content="#f3ede0">
+    <link rel="icon" type="image/x-icon" href="/favicon.ico">
+    <link rel="stylesheet" href="/assets/system.css">
+    <link rel="stylesheet" href="/assets/motion.css">
+    <link rel="stylesheet" href="/css/main.css">
+    <script>document.documentElement.classList.add('m-enter');setTimeout(()=>document.documentElement.classList.add('m-enter-done'),700)</script>
 </head>
 <body>
-<form action="login" method="post">
-    <h2>用户登录</h2>
-    <label for="u">用户名</label>
-    <input id="u" name="username">
-    <label for="p">密码</label>
-    <input id="p" type="password" name="password">
-    <button type="submit">登录</button>
-    <p id="msg"></p>
-    <p class="footer">还没有账户？<a href="register.html">去注册</a></p>
-</form>
+<header class="nav">
+    <div class="wrap nav__bar">
+        <a class="skip-link" href="#main" data-i18n="skip">跳到主要内容</a>
+        <a class="nav__logo" href="/index.html">
+            <svg class="brand-mark" viewBox="0 0 32 32" fill="currentColor" aria-hidden="true" focusable="false">
+                <path d="M14.6 7.4C12.2 5.5 8.3 4.6 4 4.9v18.9c4.2-.3 8.1.5 10.6 2.3V7.4Z"></path>
+                <path d="M17.4 7.4C19.8 5.5 23.7 4.6 28 4.9v18.9c-4.2-.3-8.1.5-10.6 2.3V7.4Z"></path>
+                <rect x="3" y="27" width="26" height="1.6" rx=".8"></rect>
+            </svg><span data-i18n="brand">校园图书馆</span>
+        </a>
+        <div class="nav__actions">
+            <span class="nav-label" data-i18n="nav_staff">读者登录</span>
+            <div class="lang-toggle" role="group" aria-label="语言 / Language" data-i18n-attr="aria-label:lang_group">
+                <button type="button" class="lang-toggle__btn" data-lang-toggle="zh" aria-pressed="true" lang="zh-CN">中文</button>
+                <button type="button" class="lang-toggle__btn" data-lang-toggle="en" aria-pressed="false" lang="en">EN</button>
+            </div>
+        </div>
+    </div>
+</header>
 
+<main id="main">
+    <section class="hero hero--auth" id="auth-main" data-enter aria-labelledby="auth-title">
+        <div class="wrap">
+            <div class="hero-text auth-split">
+                <div class="hero-copy">
+                    <p class="hero-kicker" data-i18n="login_kicker">校园图书馆 · 读者服务</p>
+                    <h1 id="auth-title" class="hero-title" data-i18n="login_hero_title">欢迎回到校园图书馆</h1>
+                    <p class="hero-lead" data-i18n="login_hero_lead">面向师生的图书馆服务门户。请使用读者账户登录，查询馆藏、管理借阅与续借。</p>
+
+                    <div class="catalogue-card" aria-hidden="true">
+                        <div class="catalogue-card__top">
+                            <span class="catalogue-card__label" data-i18n="catalogue_label">馆藏目录</span>
+                            <span class="catalogue-card__no">027.4 / LIB</span>
+                        </div>
+                        <div class="catalogue-card__rule"></div>
+                        <div class="catalogue-card__body">
+                            <svg class="catalogue-card__mark brand-mark" viewBox="0 0 32 32" fill="currentColor" focusable="false">
+                                <path d="M14.6 7.4C12.2 5.5 8.3 4.6 4 4.9v18.9c4.2-.3 8.1.5 10.6 2.3V7.4Z"></path>
+                                <path d="M17.4 7.4C19.8 5.5 23.7 4.6 28 4.9v18.9c-4.2-.3-8.1.5-10.6 2.3V7.4Z"></path>
+                                <rect x="3" y="27" width="26" height="1.6" rx=".8"></rect>
+                            </svg>
+                            <div>
+                                <p class="catalogue-card__name" data-i18n="brand_cn">校园图书馆</p>
+                                <p class="catalogue-card__latin">Campus Library</p>
+                            </div>
+                        </div>
+                        <p class="catalogue-card__mission" data-i18n="mission">为师生读者服务的图书馆门户</p>
+                        <div class="spines"><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
+                        <div class="catalogue-card__meta">
+                            <span data-i18n="dept">读者服务 · 借阅与归还</span>
+                        </div>
+                    </div>
+
+                    <dl class="spec-row">
+                        <div><dt data-i18n="spec_pw_label">密码上限</dt><dd data-i18n="spec_pw_value">72 字节</dd></div>
+                        <div><dt data-i18n="spec_rules_label">校验规则</dt><dd data-i18n="spec_rules_value">4 条</dd></div>
+                    </dl>
+                </div>
+
+                <div class="auth-card">
+                    <p class="card-kicker" data-i18n="login_card_kicker">读者登录</p>
+                    <h2 class="auth-title" data-i18n="login_title">登录</h2>
+
+                    <form action="/login" method="post">
+                        <div class="auth-field">
+                            <label for="u" data-i18n="label_username">用户名</label>
+                            <input id="u" name="username" autocomplete="username" required>
+                        </div>
+                        <div class="auth-field">
+                            <label for="p" data-i18n="label_password">密码</label>
+                            <input id="p" type="password" name="password" autocomplete="current-password" required>
+                        </div>
+
+                        <button class="btn btn--primary" type="submit" data-i18n="btn_login">登录</button>
+
+                        <p id="msg" class="msg" role="alert" aria-live="polite"></p>
+                        <noscript>
+                            <p class="noscript-note" role="status" data-i18n="noscript_login">本页面需要启用 JavaScript 才能显示登录提示信息。</p>
+                        </noscript>
+                        <p class="auth-footer"><span data-i18n="footer_no_account">还没有账户？</span> <a href="register.html" data-i18n="footer_go_register">去注册</a></p>
+                    </form>
+                </div>
+            </div>
+        </div>
+    </section>
+</main>
+
+<script type="module" src="/assets/system.js"></script>
+<script type="module" src="/assets/motion.js"></script>
+<script src="/assets/i18n.js"></script>
 <script>
+(function () {
+    'use strict';
+    const params = new URLSearchParams(location.search);
+    const msg = document.getElementById('msg');
+    let focused = false;
 
-const params = new URLSearchParams(location.search);
-const msg = document.getElementById('msg');
-if (params.get('error')) {
-    // 'db' means the servlet could not reach the database; do not blame the password.
-    msg.textContent = params.get('error') === 'db'
-        ? '服务暂时不可用，请稍后再试'
-        : '用户名或密码错误';
+    function render() {
+        if (params.get('error')) {
+            // 'db' means the servlet could not reach the database; do not blame the password.
+            msg.textContent = params.get('error') === 'db'
+                ? I18N.t('msg_service_unavailable')
+                : I18N.t('msg_bad_credentials');
+            msg.classList.remove('msg--success');
 
-    const user = params.get('user');
-    if (user) {
-        document.getElementById('u').value = user;
-        document.getElementById('p').focus();
+            const user = params.get('user');
+            if (user) {
+                document.getElementById('u').value = user;
+                if (!focused) { document.getElementById('p').focus(); focused = true; }
+            }
+        } else if (params.get('registered')) {
+            msg.textContent = I18N.t('msg_registered_ok');
+            msg.classList.add('msg--success');
+        }
     }
-} else if (params.get('registered')) {
-    msg.textContent = '注册成功，请登录';
-    msg.style.color = 'green';
-}
+
+    render();
+    document.addEventListener('langchange', render);
+})();
 </script>
 </body>
 </html>
