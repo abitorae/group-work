@@ -14,7 +14,7 @@ paper + library-green theme, serif display type, and a catalogue-card brand mark
 
 - Login form (`web/index.html`) + login servlet (`/login`) validating against MariaDB
 - Registration form (`web/register.html`) + servlet (`/register`) with a server-side NIST 800-63B-aligned password policy (>=8 chars, rejects common breached passwords, no composition rules, no 72-byte cap) and BCrypt hashing (long passwords are SHA-256 pre-hashed)
-- Reader home page (`web/home.html`) reached after a successful login
+- Reader home page (`/home.html`) reached after a successful login, server-rendered by `HomeServlet` and guarded by `AuthFilter`
 - Shared error page (`web/error.html`, mapped in `web/WEB-INF/web.xml` for 404 / 500 / uncaught exceptions)
 - Maven WAR build (`target/ROOT.war`, deployed as `/` on Tomcat 10)
 - Two images: app (`Dockerfile`, Tomcat + headless JRE) and db (`Dockerfile.db`, MariaDB 11 + seeded schema)
@@ -139,10 +139,31 @@ Then deploy `target/ROOT.war` to a local Tomcat 10 and open <http://localhost:80
 ```sh
 docker compose up -d --build
 # schema.sql seeds no login account. On a fresh deploy, register one first
-# (choose your own password; it must satisfy the NIST 800-63B policy), then log in:
-curl -i -X POST -d "username=admin&password=Choose-A-Strong-Secret-123" http://localhost:8080/register
-curl -i -X POST -d "username=admin&password=Choose-A-Strong-Secret-123" http://localhost:8080/login
-# expect: 302 Location: /home.html?user=admin
+# (choose your own password; it must satisfy the NIST 800-63B policy), then log
+# in. Both /register and /login validate CSRF, so first GET /csrf with a cookie
+# jar, keep the session cookie, and send the token with each POST:
+BASE=http://localhost:8080
+JAR=$(mktemp)
+CSRF=$(curl -s -c "$JAR" "$BASE/csrf")
+
+curl -i -b "$JAR" -c "$JAR" \
+  --data-urlencode "username=alice" \
+  --data-urlencode "password=Choose-A-Strong-Secret-123" \
+  --data-urlencode "confirm_password=Choose-A-Strong-Secret-123" \
+  --data-urlencode "csrf=$CSRF" \
+  "$BASE/register"
+# expect: 302 Location: /index.html?registered=1
+
+CSRF=$(curl -s -b "$JAR" -c "$JAR" "$BASE/csrf")
+curl -i -b "$JAR" -c "$JAR" -L \
+  --data-urlencode "username=alice" \
+  --data-urlencode "password=Choose-A-Strong-Secret-123" \
+  --data-urlencode "csrf=$CSRF" \
+  "$BASE/login"
+# expect: 302 Location: /home.html, then a 200 home page rendered for alice
+# This smoke test sends only four requests, well under RateLimitFilter's per-IP
+# burst of 10. The session cookie is SameSite=Lax (web/META-INF/context.xml),
+# which is fine here because every request uses the same origin.
 ```
 
 Teardown:
@@ -167,7 +188,7 @@ Teardown:
 podman kube down pod.yaml
 ```
 
-A Pod has no `depends_on`; `podman kube play` supports only `livenessProbe` (`startupProbe` / `readinessProbe` are silently dropped), so `pod.yaml` declares no probes and db readiness is handled app-side: the `app` container sets `WAIT_FOR_DB=1`, and the app image ships `netcat-openbsd` so `entrypoint.sh`'s `nc` probe actually waits for the DB port before starting Tomcat. The db is reached at `127.0.0.1:3306` **inside the pod** (containers share the pod network namespace), so `pod.yaml` sets `DB_URL=jdbc:mariadb://127.0.0.1:3306/groupwork`, unlike the compose service name `db`. The Podman `db-data` volume is an `emptyDir` — ephemeral unless you switch it to a persistent volume claim. See `podman.md` for details.
+A Pod has no `depends_on`; `podman kube play` supports only `livenessProbe` (`startupProbe` / `readinessProbe` are silently dropped), so `pod.yaml` declares no probes and db readiness is handled app-side: the `app` container sets `WAIT_FOR_DB=1`, and the app image ships `netcat-openbsd` so `entrypoint.sh`'s `nc` probe actually waits for the DB port before starting Tomcat. The db is reached at `127.0.0.1:3306` **inside the pod** (containers share the pod network namespace), so `pod.yaml` sets `DB_URL=jdbc:mariadb://127.0.0.1:3306/groupwork`, unlike the compose service name `db`. The Podman `db-data` volume is a persistent `hostPath` (host directory defaults to `/var/lib/groupwork/db-data`, `DirectoryOrCreate`), so the data survives pod stop and `podman kube down`. See `podman.md` for details.
 
 ## Configuration
 
@@ -222,5 +243,5 @@ ghcr.io/abitorae/group-work:latest
 - Passwords are stored as **BCrypt** hashes (`cost=10`); plaintext rows left by older builds are transparently upgraded on the first successful login.
 - Database connections use a **JNDI DataSource pool** (Tomcat DBCP2, `maxTotal=10`) instead of a new `DriverManager` connection per request. Connection settings live in `web/META-INF/context.xml`; container deploys (compose / podman) auto-generate `$CATALINA_BASE/conf/Catalina/localhost/ROOT.xml` via `entrypoint.sh` when `DB_JNDI_RESOURCE=1`, while bare Tomcat deploys still create it manually.
 - `web/WEB-INF/web.xml` only declares error pages (servlets are registered via `@WebServlet`).
-- `home.html` is a placeholder reader-home page; no session/authorization is enforced after login.
+- `home.html` is the reader home page, guarded by `AuthFilter` and server-rendered by `HomeServlet`: the username is read from the session (never a query parameter), and the page shows catalogue search (`?q=`), the reader's active loans, and upcoming events. An unauthenticated request is redirected to `/index.html?auth=required`.
 - `target/` must not be committed or served directly (see the warning above).

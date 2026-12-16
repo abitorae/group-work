@@ -40,9 +40,28 @@ podman exec groupwork-app cat /etc/tomcat10/conf/Catalina/localhost/ROOT.xml
 # 应用首页
 curl -i http://localhost:8080/
 
-# 登录（种子账号 admin / ChangeMe-Strong-2026!，仅开发用）
-curl -i -X POST -d "username=admin&password=ChangeMe-Strong-2026!" http://localhost:8080/login
-# 预期：302 Location: /home.html?user=admin
+# 首次部署没有种子账号：先注册一个，再登录。两个 POST 都要求 CSRF token，
+# 所以先 GET /csrf 并用 cookie jar 保存会话 Cookie，再带二者 POST：
+BASE=http://localhost:8080
+JAR=$(mktemp)
+CSRF=$(curl -s -c "$JAR" "$BASE/csrf")
+
+curl -i -b "$JAR" -c "$JAR" \
+  --data-urlencode "username=alice" \
+  --data-urlencode "password=Choose-A-Strong-Secret-123" \
+  --data-urlencode "confirm_password=Choose-A-Strong-Secret-123" \
+  --data-urlencode "csrf=$CSRF" \
+  "$BASE/register"
+# 预期：302 Location: /index.html?registered=1
+
+CSRF=$(curl -s -b "$JAR" -c "$JAR" "$BASE/csrf")
+curl -i -b "$JAR" -c "$JAR" -L \
+  --data-urlencode "username=alice" \
+  --data-urlencode "password=Choose-A-Strong-Secret-123" \
+  --data-urlencode "csrf=$CSRF" \
+  "$BASE/login"
+# 预期：先 302 Location: /home.html，跟随重定向后 200 且页面显示 alice
+# 整个冒烟测试只有 4 个请求，远低于 RateLimitFilter 每 IP 突增上限（10）。
 
 # 查看 Pod / 容器状态
 podman pod ps
@@ -51,7 +70,7 @@ podman ps --pod
 
 数据库只在 **Pod 内部** 通过 `127.0.0.1:3306` 访问（容器共享 Pod 网络命名空间），因此 `pod.yaml` 设置 `DB_URL=jdbc:mariadb://127.0.0.1:3306/groupwork`，与 compose 的服务名 `db:3306` 不同。Pod 未把 3306 映射到宿主机；如需用本机客户端连库，可自行给 `db` 容器加 `hostPort` 或用 `podman port`。
 
-> **凭据（仅开发）**：`pod.yaml` 中的 `MARIADB_PASSWORD` / `DB_PASSWORD` 等目前是明文开发默认值（`groupwork_pw` / `root_pw`）。Kubernetes Pod 规范不支持 compose 的 `${VAR}` 插值，生产环境请改为 `podman secret`（或挂载 env 文件）注入，并替换种子账号 `admin` / `ChangeMe-Strong-2026!`。compose 侧已通过 `.env` 插值支持覆盖。改用 secret 覆盖 `DB_USER` / `DB_PASSWORD` / `DB_URL` 后，`entrypoint.sh` 会用注入后的值重新生成 ROOT.xml，无需再手工维护该文件。
+> **凭据（仅开发）**：`pod.yaml` 中的 `MARIADB_PASSWORD` / `DB_PASSWORD` 等目前是明文开发默认值（`groupwork_pw` / `root_pw`）。Kubernetes Pod 规范不支持 compose 的 `${VAR}` 插值，生产环境请改为 `podman secret`（或挂载 env 文件）注入，并替换这些开发密码。应用 schema 不预置任何登录账号，首个账号请通过 `/register` 创建（或由一次性迁移写入 BCrypt 哈希）。compose 侧已通过 `.env` 插值支持覆盖。改用 secret 覆盖 `DB_USER` / `DB_PASSWORD` / `DB_URL` 后，`entrypoint.sh` 会用注入后的值重新生成 ROOT.xml，无需再手工维护该文件。
 
 ## 4. 停止与清理
 
@@ -76,7 +95,7 @@ podman pod rm groupwork
 - SELinux 启用的宿主机需重打标签：`chcon -Rt container_file_t /var/lib/groupwork/db-data`，或用 `podman kube play --security-opt label=disable`（仅在能接受该 SELinux 风险时）；
 - 该目录纳入备份/快照策略（hostPath 不做任何复制或故障转移）。
 
-**彻底重置数据库**：先 `podman kube down pod.yaml`，再删除 `/var/lib/groupwork/db-data` 目录；下次 `podman kube play` 时数据目录为空，`db/schema.sql` 会被重新种入（种子账号 `admin` / `ChangeMe-Strong-2026!` 也会恢复）。只删除 Pod 或容器 **不会** 清空该目录。
+**彻底重置数据库**：先 `podman kube down pod.yaml`，再删除 `/var/lib/groupwork/db-data` 目录；下次 `podman kube play` 时数据目录为空，`db/schema.sql` 会被重新种入（schema 不预置登录账号，重置后需重新通过 `/register` 创建首个账号）。只删除 Pod 或容器 **不会** 清空该目录。
 
 ## 与 docker-compose 的差异速查
 

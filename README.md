@@ -14,7 +14,7 @@
 
 - 登录表单（`web/index.html`）+ 登录 Servlet（`/login`），校验 MariaDB 中的用户
 - 注册表单（`web/register.html`）+ 注册 Servlet（`/register`），服务端执行 NIST 800-63B 对齐的密码策略（≥8 字符、拒绝常见弱密码、无组合规则、无 72 字节上限）并以 BCrypt 哈希存储（超长密码先做 SHA-256 预哈希）
-- 登录成功后的读者主页（`web/home.html`）
+- 登录成功后的读者主页（`/home.html`，由 `HomeServlet` 服务端渲染，`AuthFilter` 强制登录）
 - 统一错误页（`web/error.html`，由 `web/WEB-INF/web.xml` 映射 404 / 500 / 未捕获异常）
 - Maven WAR 构建（`target/ROOT.war`，部署为 Tomcat 10 的 `/`）
 - 两个镜像：应用（`Dockerfile`，Tomcat + headless JRE 21）与数据库（`Dockerfile.db`，MariaDB 11 + 初始化 schema）
@@ -133,10 +133,30 @@ mariadb -u root -p < db/schema.sql
 ```sh
 docker compose up -d --build
 # schema.sql 不预置任何登录账号。首次部署先注册一个账号（密码自选，须满足
-# NIST 800-63B 策略），再用它登录：
-curl -i -X POST -d "username=admin&password=Choose-A-Strong-Secret-123" http://localhost:8080/register
-curl -i -X POST -d "username=admin&password=Choose-A-Strong-Secret-123" http://localhost:8080/login
-# 预期：302 Location: /home.html?user=admin
+# NIST 800-63B 策略），再用它登录。/register 与 /login 都会校验 CSRF，
+# 所以先 GET /csrf 取得 token 并用 cookie jar 保存会话 Cookie，再带二者 POST：
+BASE=http://localhost:8080
+JAR=$(mktemp)
+CSRF=$(curl -s -c "$JAR" "$BASE/csrf")
+
+curl -i -b "$JAR" -c "$JAR" \
+  --data-urlencode "username=alice" \
+  --data-urlencode "password=Choose-A-Strong-Secret-123" \
+  --data-urlencode "confirm_password=Choose-A-Strong-Secret-123" \
+  --data-urlencode "csrf=$CSRF" \
+  "$BASE/register"
+# 预期：302 Location: /index.html?registered=1
+
+CSRF=$(curl -s -b "$JAR" -c "$JAR" "$BASE/csrf")
+curl -i -b "$JAR" -c "$JAR" -L \
+  --data-urlencode "username=alice" \
+  --data-urlencode "password=Choose-A-Strong-Secret-123" \
+  --data-urlencode "csrf=$CSRF" \
+  "$BASE/login"
+# 预期：先 302 Location: /home.html，跟随重定向后 200 且页面显示 alice
+# 整个冒烟测试只有 4 个请求，远低于 RateLimitFilter 每 IP 突增上限（10）。
+# 会话 Cookie 为 SameSite=Lax（见 web/META-INF/context.xml）；这里所有请求
+# 同源，curl 的 cookie jar 会正常携带，无需额外处理。
 ```
 
 清理：
@@ -161,7 +181,7 @@ podman kube play pod.yaml
 podman kube down pod.yaml
 ```
 
-Pod 没有 `depends_on`；`podman kube play` 仅支持 `livenessProbe`（`startupProbe` / `readinessProbe` 会被静默丢弃），因此 `pod.yaml` 不声明探针，数据库就绪由应用侧处理：`app` 容器设置 `WAIT_FOR_DB=1`，且应用镜像安装了 `netcat-openbsd`，`entrypoint.sh` 的 `nc` 探测会在启动 Tomcat 前真正等待 DB 端口。数据库在 **Pod 内部** 通过 `127.0.0.1:3306` 访问（容器共享 Pod 网络命名空间），因此 `pod.yaml` 设置 `DB_URL=jdbc:mariadb://127.0.0.1:3306/groupwork`，与 compose 的服务名 `db` 不同。Podman 的 `db-data` 卷是 `emptyDir`——除非改为持久卷声明，否则数据是临时的。详见 `podman.md`。
+Pod 没有 `depends_on`；`podman kube play` 仅支持 `livenessProbe`（`startupProbe` / `readinessProbe` 会被静默丢弃），因此 `pod.yaml` 不声明探针，数据库就绪由应用侧处理：`app` 容器设置 `WAIT_FOR_DB=1`，且应用镜像安装了 `netcat-openbsd`，`entrypoint.sh` 的 `nc` 探测会在启动 Tomcat 前真正等待 DB 端口。数据库在 **Pod 内部** 通过 `127.0.0.1:3306` 访问（容器共享 Pod 网络命名空间），因此 `pod.yaml` 设置 `DB_URL=jdbc:mariadb://127.0.0.1:3306/groupwork`，与 compose 的服务名 `db` 不同。Podman 的 `db-data` 卷是持久 `hostPath`（宿主机目录默认 `/var/lib/groupwork/db-data`，`DirectoryOrCreate`），Pod 停止或 `podman kube down` 后数据仍保留。详见 `podman.md`。
 
 ## 配置
 
@@ -212,5 +232,5 @@ ghcr.io/abitorae/group-work:latest
 - 密码使用 **BCrypt** 哈希存储（`cost=10`）；旧版本遗留的明文行会在首次成功登录时自动升级为哈希，无需手动迁移。
 - 数据库连接使用 **JNDI DataSource 连接池**（Tomcat DBCP2，`maxTotal=10`），不再是每次请求新建 `DriverManager` 连接。连接参数在 `web/META-INF/context.xml`；容器部署（compose / podman）由 `entrypoint.sh` 在 `DB_JNDI_RESOURCE=1` 时自动生成 `$CATALINA_BASE/conf/Catalina/localhost/ROOT.xml` 覆盖，裸 Tomcat 部署才需手动创建。
 - `web/WEB-INF/web.xml` 仅声明错误页（Servlet 通过 `@WebServlet` 注册）。
-- `home.html` 是读者主页占位页；登录后未强制会话/授权。
+- `home.html` 是受 `AuthFilter` 保护的读者主页，由 `HomeServlet` 服务端渲染：从会话读取用户名（不再通过 URL 参数传递），提供馆藏检索（`?q=`）、我的借阅与近期活动；未登录访问会被重定向到 `/index.html?auth=required`。
 - `target/` 不应提交或被直接对外提供（见上文说明）。
