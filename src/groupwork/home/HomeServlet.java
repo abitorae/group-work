@@ -17,6 +17,8 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.sql.SQLException;
+import java.time.Duration;
+import java.time.Instant;
 import java.time.format.DateTimeFormatter;
 import java.util.List;
 
@@ -63,6 +65,30 @@ public class HomeServlet extends HttpServlet {
      */
     private static volatile String cachedTemplate;
 
+    /*
+     * Audit finding 13: upcoming events are public, rarely-changing data that
+     * every home-page request used to re-query. A start-of-term burst of a few
+     * hundred concurrent home loads therefore held a pool connection per
+     * request (catalogue + loans + events). Cache the event list for a short
+     * TTL so the burst mostly skips that query. The cached list is immutable
+     * (List.copyOf) and the whole entry (value + expiry) is one immutable
+     * snapshot behind a single volatile reference, so readers never observe a
+     * half-updated pair. Refreshes may race; a duplicate query is harmless and
+     * the last writer wins with an equally fresh expiry. There is no explicit
+     * invalidation path (the data has no write API here); entries simply
+     * expire TTL after being computed. The catalogue search and loans queries
+     * stay per-request because they depend on the user/query.
+     */
+    private static final Duration EVENTS_TTL = Duration.ofSeconds(90);
+
+    private record EventsSnapshot(List<EventDAO.EventRecord> events, Instant expiresAt) {
+        boolean isFresh(Instant now) {
+            return now.isBefore(expiresAt);
+        }
+    }
+
+    private static volatile EventsSnapshot cachedEvents;
+
     /* Stateless DAOs: one instance per servlet lifetime is safe. */
     private final UserDAO users = new UserDAO();
     private final CatalogDAO catalog = new CatalogDAO();
@@ -90,12 +116,15 @@ public class HomeServlet extends HttpServlet {
         List<CatalogDAO.BookRecord> books;
         List<LoanDAO.LoanRecord> activeLoans;
         List<EventDAO.EventRecord> upcoming;
+        boolean eventsCached;
         try {
             UserDAO.UserRecord user = users.findByUsername(username);
             userId = user == null ? -1 : user.id();
             books = catalog.search(query);
             activeLoans = userId < 0 ? List.of() : loans.findActiveByUserId(userId);
-            upcoming = events.findUpcoming();
+            UpcomingEvents eventResult = loadUpcomingEvents();
+            upcoming = eventResult.events();
+            eventsCached = eventResult.cached();
         } catch (SQLException e) {
             throw new ServletException("Home page query failed", e);
         }
@@ -117,7 +146,29 @@ public class HomeServlet extends HttpServlet {
         LOG.info("home_render", kv("event", "home_render"),
                 kv("username", username), kv("client_ip", ClientIp.of(req)),
                 kv("query", query), kv("results", books.size()),
-                kv("loans", activeLoans.size()), kv("events", upcoming.size()));
+                kv("loans", activeLoans.size()), kv("events", upcoming.size()),
+                kv("events_cached", eventsCached));
+    }
+
+    /**
+     * Returns the upcoming-events list, serving a cached copy while its short
+     * TTL ({@link #EVENTS_TTL}) is still valid. A miss queries
+     * {@link EventDAO#findUpcoming()} once and publishes an immutable snapshot
+     * through the volatile reference. Duplicate concurrent misses may both
+     * query; that is intentional (no lock on the request path) and harmless.
+     */
+    private UpcomingEvents loadUpcomingEvents() throws SQLException {
+        Instant now = Instant.now();
+        EventsSnapshot snapshot = cachedEvents;
+        if (snapshot != null && snapshot.isFresh(now)) {
+            return new UpcomingEvents(snapshot.events(), true);
+        }
+        List<EventDAO.EventRecord> fresh = List.copyOf(events.findUpcoming());
+        cachedEvents = new EventsSnapshot(fresh, Instant.now().plus(EVENTS_TTL));
+        return new UpcomingEvents(fresh, false);
+    }
+
+    private record UpcomingEvents(List<EventDAO.EventRecord> events, boolean cached) {
     }
 
     /**
