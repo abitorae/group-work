@@ -82,7 +82,14 @@ COPY --from=build /build/target/ROOT /etc/tomcat10/webapps/ROOT
 # needs write access to its runtime dirs (logs/temp/work/webapps) and to the
 # unpacked ROOT app; chown them here (after the COPY above) so the app does not
 # run as root. /usr/share/tomcat10 (catalina.sh) stays world-readable.
-RUN chown -R tomcat:tomcat \
+RUN mkdir -p \
+        /etc/tomcat10/logs \
+        /etc/tomcat10/temp \
+        /etc/tomcat10/work \
+        /etc/tomcat10/webapps \
+        /etc/tomcat10/conf/Catalina/localhost \
+        /usr/share/tomcat10/temp \
+    && chown -R tomcat:tomcat \
         /etc/tomcat10/logs \
         /etc/tomcat10/temp \
         /etc/tomcat10/work \
