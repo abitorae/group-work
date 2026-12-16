@@ -51,6 +51,9 @@
                 <artifactId>maven-war-plugin</artifactId>
                 <version>3.4.0</version>
                 <configuration>
+                    <!-- web/ 是 WAR 的 webcontent 根：静态页面 + assets/ + WEB-INF/web.xml 都从这里打包。
+                         （注意：这里用的是 warSourceDirectory，即“web 源码目录”；webAppDirectory 是构建输出目录，
+                         默认 target/ROOT，绝不能指向源码树 web/，否则会把构建产物写进源码。） -->
                     <warSourceDirectory>web</warSourceDirectory>
                     <!-- 防呆：手工 javac 的产物若残留在 web/WEB-INF/classes，不进 war -->
                     <warSourceExcludes>WEB-INF/classes/**</warSourceExcludes>

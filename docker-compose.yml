@@ -1,3 +1,15 @@
+# 知微馆 / Zhiwei Library — application compose file.
+#
+#   db  : MariaDB 11 (built from Dockerfile.db, which seeds db/schema.sql)
+#   app : Tomcat 10 + headless JRE 21, WAR deployed as ROOT (built from Dockerfile)
+#
+# The database is published on host port 3307 (3307:3306) so local DB tooling
+# (mariadb/mysql client, DBeaver, ...) can reach it at localhost:3307 without
+# clashing with a MariaDB already listening on 3306. Containers talk to each
+# other over the compose network at db:3306.
+#
+# Image names/tags (groupwork-app:latest, groupwork-db:latest) are kept in sync
+# with pod.yaml; the two files describe the same deployment.
 services:
   db:
     build:
@@ -13,6 +25,10 @@ services:
       - "3307:3306"
     volumes:
       - db-data:/var/lib/mysql
+      # Seed schema on first init. Dockerfile.db already bakes this file into
+      # /docker-entrypoint-initdb.d/; mounting it here keeps the compose file
+      # self-contained and lets an edited schema be picked up for a fresh volume.
+      - ./db/schema.sql:/docker-entrypoint-initdb.d/schema.sql:ro
     healthcheck:
       test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
       interval: 5s
@@ -32,6 +48,7 @@ services:
     ports:
       - "8080:8080"
     environment:
+      # Matches the db service above: host `db`, port 3306 inside the network.
       DB_URL: jdbc:mariadb://db:3306/groupwork
       DB_NAME: groupwork
       DB_USER: groupwork
