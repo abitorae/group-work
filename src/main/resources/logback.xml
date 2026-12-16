@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Structured logging config (P2 #14). Ships inside the WAR at
+  WEB-INF/classes/logback.xml and is auto-discovered by logback on the webapp
+  classpath, so it works under Tomcat (catalina.sh run) with no container
+  changes. Emits one JSON object per line to stdout (catalina.out).
+
+  Auth events carry structured fields (event, username, client_ip, error_code,
+  result) via net.logstash.logback.argument.StructuredArguments; the
+  LogstashEncoder renders them as top-level JSON fields so they can feed
+  future rate-limiting.
+-->
+<configuration>
+    <appender name="JSON" class="ch.qos.logback.core.ConsoleAppender">
+        <encoder class="net.logstash.logback.encoder.LogstashEncoder"/>
+    </appender>
+
+    <root level="INFO">
+        <appender-ref ref="JSON"/>
+    </root>
+</configuration>

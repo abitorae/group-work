@@ -16,10 +16,17 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Timestamp;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
 import groupwork.db.Dao;
+
+import static net.logstash.logback.argument.StructuredArguments.kv;
 
 @WebServlet("/login")
 public class LoginServlet extends HttpServlet {
+    private static final Logger LOG = LoggerFactory.getLogger(LoginServlet.class);
+
     /* ---- P0 #3 brute-force lockout ---------------------------------------- */
     /** Consecutive failures that trigger a lockout. */
     private static final int MAX_FAILED_ATTEMPTS = 5;
@@ -35,6 +42,8 @@ public class LoginServlet extends HttpServlet {
         // with the existing neutral "service unavailable" message so a failed
         // CSRF check cannot be distinguished from a transient backend problem.
         if (!Csrf.isValid(req)) {
+            LOG.warn("csrf_failure", kv("event", "csrf_failure"),
+                    kv("endpoint", "/login"), kv("client_ip", ClientIp.of(req)));
             resp.sendRedirect(req.getContextPath() + "/index.html?error=db");
             return;
         }
@@ -61,6 +70,8 @@ public class LoginServlet extends HttpServlet {
 
             String target = req.getContextPath() + "/home.html?user="
                     + URLEncoder.encode(username, StandardCharsets.UTF_8);
+            LOG.info("login_success", kv("event", "login_success"),
+                    kv("username", username), kv("client_ip", ClientIp.of(req)));
             resp.sendRedirect(target);
             return;
         }
@@ -71,6 +82,14 @@ public class LoginServlet extends HttpServlet {
         // A locked-out account and a bad password share one message so neither is
         // revealed.
         String code = result.dbError ? "db" : "1";
+        if (result.locked) {
+            LOG.warn("account_locked", kv("event", "account_locked"),
+                    kv("username", username), kv("client_ip", ClientIp.of(req)));
+        } else {
+            LOG.warn("login_failed", kv("event", "login_failed"),
+                    kv("username", username), kv("error_code", code),
+                    kv("client_ip", ClientIp.of(req)));
+        }
         resp.sendRedirect(req.getContextPath() + "/index.html?error=" + code
                 + "&user=" + URLEncoder.encode(echo, StandardCharsets.UTF_8));
     }
@@ -84,11 +103,17 @@ public class LoginServlet extends HttpServlet {
         final boolean valid;
         final boolean dbError;
         final String role;
+        final boolean locked;
 
         AuthResult(boolean valid, boolean dbError, String role) {
+            this(valid, dbError, role, false);
+        }
+
+        AuthResult(boolean valid, boolean dbError, String role, boolean locked) {
             this.valid = valid;
             this.dbError = dbError;
             this.role = role;
+            this.locked = locked;
         }
     }
 
@@ -132,7 +157,7 @@ public class LoginServlet extends HttpServlet {
                 if (lockedUntil != null && lockedUntil.getTime() > System.currentTimeMillis()) {
                     log("Login blocked: account locked until " + lockedUntil
                             + ", username=" + username);
-                    return new AuthResult(false, false, role);
+                    return new AuthResult(false, false, role, true);
                 }
 
                 boolean valid;

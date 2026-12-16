@@ -21,6 +21,10 @@ paper + library-green theme, serif display type, and a catalogue-card brand mark
 - Two equivalent deployment paths: `docker-compose.yml` and `pod.yaml`
 - CI: GitHub Actions builds and pushes the app image to GHCR
 
+## Logging
+
+The app uses SLF4J + logback to emit **structured JSON logs** (one JSON object per line, with fields such as `event`, `username`, `client_ip`, and `error_code`). Auth events (login success/failure, account lockout, logout, CSRF validation failure, registration) include the client IP so they can feed future rate-limiting. Config: `src/main/resources/logback.xml`.
+
 ## UI / Design
 
 All static assets live under `web/`, which is also the WAR's webcontent root (see

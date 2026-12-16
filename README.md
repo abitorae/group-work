@@ -21,6 +21,10 @@
 - 两条等效的部署路径：`docker-compose.yml` 与 `pod.yaml`
 - CI：GitHub Actions 构建应用镜像并推送到 GHCR
 
+## 日志 / Logging
+
+应用使用 SLF4J + logback 输出**结构化 JSON 日志**（每行一个 JSON 对象，含 `event`、`username`、`client_ip`、`error_code` 等字段），认证事件（登录成功/失败、账号锁定、登出、CSRF 校验失败、注册）均带客户端 IP，可供后续限流使用。配置见 `src/main/resources/logback.xml`。
+
 ## 界面 / 设计
 
 全部静态资源统一放在 `web/` 下，WAR 的 webcontent 根即 `web/`（见 `pom.xml` 的 `warSourceDirectory`）：

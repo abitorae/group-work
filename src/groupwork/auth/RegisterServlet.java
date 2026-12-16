@@ -12,10 +12,17 @@ import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.SQLException;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
 import groupwork.db.Dao;
+
+import static net.logstash.logback.argument.StructuredArguments.kv;
 
 @WebServlet("/register")
 public class RegisterServlet extends HttpServlet {
+    private static final Logger LOG = LoggerFactory.getLogger(RegisterServlet.class);
+
     /** users.username is VARCHAR(64). */
     private static final int MAX_USERNAME_LENGTH = 64;
     /** MySQL/MariaDB "Duplicate entry" error code, raised by uq_users_username. */
@@ -30,6 +37,8 @@ public class RegisterServlet extends HttpServlet {
         // mismatched token is rejected with the neutral "service unavailable"
         // message (no new i18n key) so the failure mode is not an oracle.
         if (!Csrf.isValid(req)) {
+            LOG.warn("csrf_failure", kv("event", "csrf_failure"),
+                    kv("endpoint", "/register"), kv("client_ip", ClientIp.of(req)));
             resp.sendRedirect(req.getContextPath() + "/register.html?error=db");
             return;
         }
@@ -72,6 +81,8 @@ public class RegisterServlet extends HttpServlet {
             return;
         }
 
+        LOG.info("register_success", kv("event", "register"), kv("result", "ok"),
+                kv("username", username), kv("client_ip", ClientIp.of(req)));
         resp.sendRedirect(req.getContextPath() + "/index.html?registered=1");
     }
 
@@ -99,6 +110,8 @@ public class RegisterServlet extends HttpServlet {
      */
     private static void redirectBack(HttpServletResponse resp, HttpServletRequest req,
                                      String code, String username) throws IOException {
+        LOG.warn("register_failed", kv("event", "register"), kv("result", code),
+                kv("username", username), kv("client_ip", ClientIp.of(req)));
         resp.sendRedirect(req.getContextPath() + "/register.html?error=" + code
                 + "&user=" + URLEncoder.encode(username == null ? "" : username,
                         StandardCharsets.UTF_8));

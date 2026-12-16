@@ -8,6 +8,11 @@ import jakarta.servlet.http.HttpSession;
 
 import java.io.IOException;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+import static net.logstash.logback.argument.StructuredArguments.kv;
+
 /**
  * Terminates the session (P0 #1).
  *
@@ -19,6 +24,8 @@ import java.io.IOException;
  */
 @WebServlet("/logout")
 public class LogoutServlet extends HttpServlet {
+
+    private static final Logger LOG = LoggerFactory.getLogger(LogoutServlet.class);
 
     @Override
     protected void doGet(HttpServletRequest req, HttpServletResponse resp) throws IOException {
@@ -35,6 +42,10 @@ public class LogoutServlet extends HttpServlet {
     private static void invalidate(HttpServletRequest req) {
         HttpSession session = req.getSession(false);
         if (session != null) {
+            Object user = session.getAttribute("user");
+            LOG.info("logout", kv("event", "logout"),
+                    kv("username", user == null ? null : user.toString()),
+                    kv("client_ip", ClientIp.of(req)));
             session.invalidate();
         }
     }
