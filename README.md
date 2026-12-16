@@ -79,13 +79,39 @@ group-work/
 mvn clean package  # -> target/ROOT.war（及解压后的 target/ROOT）
 ```
 
-应用在**运行**时通过环境变量连接**外部** MariaDB（`mvn package` 本身不需要它们，以下为默认值）：
+应用在**运行**时通过 Tomcat 的 **JNDI DataSource**（容器管理的连接池）连接**外部** MariaDB，
+不再每次请求调用 `DriverManager`。连接参数写在 `web/META-INF/context.xml` 的
+`<Resource name="jdbc/groupwork">` 中（开发默认值见下）；`src/groupwork/db/Dao.java`
+只做一次 `java:comp/env/jdbc/groupwork` 查找并缓存，SQL 仍然全部参数化。
+
+`DB_URL` / `DB_USER` / `DB_PASSWORD` 仍由容器入口 `entrypoint.sh` 用于“等待数据库端口”
+（`mvn package` 本身不需要它们，以下为默认值）：
 
 ```sh
 export DB_URL="jdbc:mariadb://127.0.0.1:3306/groupwork"
 export DB_USER="groupwork"
 export DB_PASSWORD="groupwork_pw"
 ```
+
+**生产环境覆盖连接参数：** JNDI 资源无法读取环境变量。请用宿主机级的
+`$CATALINA_BASE/conf/Catalina/localhost/ROOT.xml` 重新声明同一个 `<Resource name="jdbc/groupwork">`
+（Tomcat 优先使用它，而不是 WAR 内的 `META-INF/context.xml`），填入真实的
+`url` / `username` / `password`。不要把真实密码提交到 WAR 或版本库。例如：
+
+```xml
+<!-- $CATALINA_BASE/conf/Catalina/localhost/ROOT.xml -->
+<Context>
+    <Resource name="jdbc/groupwork" auth="Container"
+              type="javax.sql.DataSource"
+              driverClassName="org.mariadb.jdbc.Driver"
+              url="jdbc:mariadb://db:3306/groupwork"
+              username="groupwork" password="REAL_PASSWORD"
+              maxTotal="10" maxIdle="5" maxWaitMillis="5000"/>
+</Context>
+```
+
+> 注意：WAR 内的默认 `url` 是 `localhost:3306`，适用于本机 Tomcat。`docker compose` / Podman
+> 中数据库主机分别是 `db` / `127.0.0.1`，因此这些部署需要按上面的方式提供 `ROOT.xml` 覆盖。
 
 应用需要一个包含 `users` 表的 `groupwork` 数据库，可用 `db/schema.sql` 初始化：
 
@@ -131,10 +157,10 @@ Pod 没有 `depends_on`；`podman kube play` 仅支持 `livenessProbe`（`startu
 
 | 变量           | 默认值                                        | 使用方        | 说明                              |
 |----------------|-----------------------------------------------|---------------|-----------------------------------|
-| `DB_URL`       | `jdbc:mariadb://127.0.0.1:3306/groupwork`     | 应用          | compose 改用 `db:3306`            |
+| `DB_URL`       | `jdbc:mariadb://127.0.0.1:3306/groupwork`     | 容器入口      | 仅 `entrypoint.sh` 用于等待 DB 端口；应用连接参数来自 JNDI `context.xml`（compose 改用 `db:3306`） |
 | `DB_NAME`      | `groupwork`                                   | 信息性        | 由 `entrypoint.sh` 导出；应用与数据库镜像均不读取 |
-| `DB_USER`      | `groupwork`（compose 中来自 `.env`）          | 应用 / 数据库 | MariaDB 应用用户；compose 用 `${DB_USER:?}` / `${MARIADB_USER:?}` 插值 |
-| `DB_PASSWORD`  | `groupwork_pw`（compose 中来自 `.env`）       | 应用 / 数据库 | MariaDB 应用用户密码；compose 用 `${DB_PASSWORD:?}` / `${MARIADB_PASSWORD:?}` 插值，未设置 `.env` 会报错 |
+| `DB_USER`      | `groupwork`（compose 中来自 `.env`）          | 容器入口 / 数据库 | MariaDB 应用用户；应用连接参数来自 JNDI `context.xml`；compose 用 `${DB_USER:?}` / `${MARIADB_USER:?}` 插值 |
+| `DB_PASSWORD`  | `groupwork_pw`（compose 中来自 `.env`）       | 容器入口 / 数据库 | MariaDB 应用用户密码；应用连接参数来自 JNDI `context.xml`；compose 用 `${DB_PASSWORD:?}` / `${MARIADB_PASSWORD:?}` 插值，未设置 `.env` 会报错 |
 | `WAIT_FOR_DB`  | `1`（compose / pod.yaml），未设置时为不等待   | 容器入口      | 设为 `1` 时启动 Tomcat 前先用 `nc` 等待 DB 端口；独立 `docker run` / `podman run` 需自行设置 |
 
 `docker compose` 把数据库端口映射为宿主机 `3307`（`3307:3306`），本机数据库客户端可连 `localhost:3307`；容器之间仍通过服务名 `db:3306` 通信。Compose CLI 会读取 `.env` 用于 `${VAR}` 插值：`docker-compose.yml` 的数据库/应用密码均为 `${VAR:?…}` 引用，因此请先 `cp .env.example .env`；`.env.example` 自带可用的开发默认值。
@@ -150,7 +176,7 @@ ghcr.io/abitorae/group-work:latest
 ## 说明 / 已知不足
 
 - 密码使用 **BCrypt** 哈希存储（`cost=10`）；旧版本遗留的明文行会在首次成功登录时自动升级为哈希，无需手动迁移。
-- 无连接池；每次登录都会新建一个 `DriverManager` 连接。
+- 数据库连接使用 **JNDI DataSource 连接池**（Tomcat DBCP2，`maxTotal=10`），不再是每次请求新建 `DriverManager` 连接。连接参数在 `web/META-INF/context.xml`，生产环境用 `$CATALINA_BASE/conf/Catalina/localhost/ROOT.xml` 覆盖。
 - `web/WEB-INF/web.xml` 仅声明错误页（Servlet 通过 `@WebServlet` 注册）。
 - `home.html` 是读者主页占位页；登录后未强制会话/授权。
 - `target/` 不应提交或被直接对外提供（见上文说明）。

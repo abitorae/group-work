@@ -1,11 +1,40 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!--
-  Per-application Tomcat context descriptor (P0 #2).
+  Per-application Tomcat context descriptor (P0 #2 + P0 #6).
   Ships inside the WAR at META-INF/context.xml, so it needs no Dockerfile change.
-  Tomcat exposes SameSite through the CookieProcessor (SessionCookieConfig in
-  web.xml has no SameSite attribute). Lax keeps JSESSIONID on our own top-level
-  navigations and same-site POSTs, while blocking it on cross-site POSTs.
+
+  CookieProcessor: Tomcat exposes SameSite through the CookieProcessor
+  (SessionCookieConfig in web.xml has no SameSite attribute). Lax keeps
+  JSESSIONID on our own top-level navigations and same-site POSTs, while
+  blocking it on cross-site POSTs.
+
+  JNDI DataSource: container-managed JDBC pool (Tomcat DBCP), consumed by
+  src/groupwork/db/Dao.java via java:comp/env/jdbc/groupwork. The type is
+  javax.sql.DataSource (JDBC's javax.sql namespace is not Jakarta-renamed, and
+  Tomcat 10.1's own JNDI docs use this exact type). The mariadb connector is
+  already in WEB-INF/lib, so Tomcat can instantiate the pool.
+
+  The url/username/password below are DEV DEFAULTS matching .env.example /
+  README. JNDI resources cannot read environment variables. In production,
+  override them with a host-level "$CATALINA_BASE/conf/Catalina/localhost/ROOT.xml"
+  (or a global <Resource> in conf/context.xml) that redeclares the same
+  <Resource name="jdbc/groupwork">; Tomcat prefers ROOT.xml over this WAR copy.
+  Do not put real secrets in this file.
 -->
 <Context>
     <CookieProcessor sameSiteCookies="lax"/>
+
+    <Resource name="jdbc/groupwork"
+              auth="Container"
+              type="javax.sql.DataSource"
+              driverClassName="org.mariadb.jdbc.Driver"
+              url="jdbc:mariadb://localhost:3306/groupwork"
+              username="groupwork"
+              password="groupwork_pw"
+              maxTotal="10"
+              maxIdle="5"
+              maxWaitMillis="5000"
+              removeAbandonedOnBorrow="true"
+              removeAbandonedTimeout="60"
+              logAbandoned="true"/>
 </Context>

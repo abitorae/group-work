@@ -81,14 +81,42 @@ group-work/
 mvn clean package  # -> target/ROOT.war (and exploded target/ROOT)
 ```
 
-The app reads the **external** MariaDB connection settings from environment variables **at runtime**
-(`mvn package` itself does not need them; defaults shown below):
+The app connects to the **external** MariaDB through a Tomcat **JNDI DataSource** (a
+container-managed connection pool) instead of calling `DriverManager` per request. The
+connection settings live in `web/META-INF/context.xml` under
+`<Resource name="jdbc/groupwork">` (dev defaults below); `src/groupwork/db/Dao.java` does a
+single cached `java:comp/env/jdbc/groupwork` lookup, and all SQL stays parameterized.
+
+`DB_URL` / `DB_USER` / `DB_PASSWORD` are still used by the container entrypoint's
+"wait for the DB port" probe (`mvn package` itself does not need them; defaults shown below):
 
 ```sh
 export DB_URL="jdbc:mariadb://127.0.0.1:3306/groupwork"
 export DB_USER="groupwork"
 export DB_PASSWORD="groupwork_pw"
 ```
+
+**Overriding connection settings in production:** JNDI resources cannot read environment
+variables. Redeclare the same `<Resource name="jdbc/groupwork">` in a host-level
+`$CATALINA_BASE/conf/Catalina/localhost/ROOT.xml` (Tomcat prefers it over the WAR's
+`META-INF/context.xml`) with the real `url` / `username` / `password`. Never ship real
+secrets in the WAR or commit them. Example:
+
+```xml
+<!-- $CATALINA_BASE/conf/Catalina/localhost/ROOT.xml -->
+<Context>
+    <Resource name="jdbc/groupwork" auth="Container"
+              type="javax.sql.DataSource"
+              driverClassName="org.mariadb.jdbc.Driver"
+              url="jdbc:mariadb://db:3306/groupwork"
+              username="groupwork" password="REAL_PASSWORD"
+              maxTotal="10" maxIdle="5" maxWaitMillis="5000"/>
+</Context>
+```
+
+> Note: the WAR default `url` is `localhost:3306`, which suits a local Tomcat. In
+> `docker compose` / Podman the DB host is `db` / `127.0.0.1` respectively, so those
+> deployments must provide the `ROOT.xml` override above.
 
 The app expects a `groupwork` database with a `users` table. Initialize it from `db/schema.sql`:
 
@@ -134,10 +162,10 @@ A Pod has no `depends_on`; `podman kube play` supports only `livenessProbe` (`st
 
 | Variable      | Default                                       | Used by      | Notes                              |
 |---------------|-----------------------------------------------|--------------|------------------------------------|
-| `DB_URL`      | `jdbc:mariadb://127.0.0.1:3306/groupwork`     | App          | Compose uses `db:3306` instead     |
+| `DB_URL`      | `jdbc:mariadb://127.0.0.1:3306/groupwork`     | Entrypoint   | Used only by `entrypoint.sh` to wait for the DB port; app connection settings come from the JNDI `context.xml` (Compose uses `db:3306`) |
 | `DB_NAME`     | `groupwork`                                   | Informational | Exported by `entrypoint.sh`; read by neither the app nor the db image |
-| `DB_USER`     | `groupwork` (compose: from `.env`)            | App / Db     | MariaDB application user; compose interpolates `${DB_USER:?}` / `${MARIADB_USER:?}` |
-| `DB_PASSWORD` | `groupwork_pw` (compose: from `.env`)         | App / Db     | MariaDB application user password; compose interpolates `${DB_PASSWORD:?}` / `${MARIADB_PASSWORD:?}` and fails if `.env` is missing |
+| `DB_USER`     | `groupwork` (compose: from `.env`)            | Entrypoint / Db | MariaDB application user; app connection settings come from the JNDI `context.xml`; compose interpolates `${DB_USER:?}` / `${MARIADB_USER:?}` |
+| `DB_PASSWORD` | `groupwork_pw` (compose: from `.env`)         | Entrypoint / Db | MariaDB application user password; app connection settings come from the JNDI `context.xml`; compose interpolates `${DB_PASSWORD:?}` / `${MARIADB_PASSWORD:?}` and fails if `.env` is missing |
 | `WAIT_FOR_DB` | `1` (compose / pod.yaml); unset = no wait     | Entrypoint   | Set to `1` to `nc`-wait for the DB port before starting Tomcat; standalone `docker run` / `podman run` must set it |
 
 `docker compose` maps the database to host port `3307` (`3307:3306`), so a local DB client can connect to `localhost:3307`; containers still talk to each other over the service name `db:3306`. The Compose CLI reads `.env` for `${VAR}` interpolation: `docker-compose.yml` references all DB/app passwords as `${VAR:?…}`, so run `cp .env.example .env` first; `.env.example` ships working dev defaults.
@@ -153,7 +181,7 @@ ghcr.io/abitorae/group-work:latest
 ## Notes / known gaps
 
 - Passwords are stored as **BCrypt** hashes (`cost=10`); plaintext rows left by older builds are transparently upgraded on the first successful login.
-- No connection pooling; each login opens a `DriverManager` connection.
+- Database connections use a **JNDI DataSource pool** (Tomcat DBCP2, `maxTotal=10`) instead of a new `DriverManager` connection per request. Connection settings live in `web/META-INF/context.xml`; override them in production via `$CATALINA_BASE/conf/Catalina/localhost/ROOT.xml`.
 - `web/WEB-INF/web.xml` only declares error pages (servlets are registered via `@WebServlet`).
 - `home.html` is a placeholder reader-home page; no session/authorization is enforced after login.
 - `target/` must not be committed or served directly (see the warning above).
