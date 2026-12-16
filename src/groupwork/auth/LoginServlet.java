@@ -30,7 +30,17 @@ public class LoginServlet extends HttpServlet {
     private static final int LOCKOUT_MINUTES = 15;
 
     /** Data access for the users table; stateless, so one per servlet is fine. */
-    private final UserDAO users = new UserDAO();
+    private final UserDAO users;
+
+    /** Container constructor: uses the shared JNDI connection provider. */
+    public LoginServlet() {
+        this(new UserDAO());
+    }
+
+    /** Constructor injection for unit tests; not invoked by the container. */
+    LoginServlet(UserDAO users) {
+        this.users = users;
+    }
 
     /**
      * A real BCrypt hash at the same cost as stored hashes, verified against

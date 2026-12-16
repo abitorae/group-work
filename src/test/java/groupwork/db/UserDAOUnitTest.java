@@ -42,8 +42,10 @@ class UserDAOUnitTest {
     private static final String SQL_RESET =
             "UPDATE users SET failed_attempts = 0, locked_until = NULL WHERE id = ?";
     private static final String SQL_FAIL =
-            "UPDATE users SET failed_attempts = ?, "
-                    + "locked_until = IF(? >= ?, DATE_ADD(NOW(), INTERVAL ? MINUTE), locked_until) "
+            "UPDATE users SET failed_attempts = IF(locked_until IS NOT NULL AND locked_until <= NOW(), 1, "
+                    + "failed_attempts + 1), "
+                    + "locked_until = IF(failed_attempts >= ?, "
+                    + "DATE_ADD(NOW(), INTERVAL ? MINUTE), NULL) "
                     + "WHERE id = ?";
 
     @Mock private Dao dao;
@@ -144,16 +146,14 @@ class UserDAOUnitTest {
         when(connection.prepareStatement(anyString())).thenReturn(statement);
 
         // 4 prior failures + 1 = 5, which reaches maxAttempts 5 -> arming the lock.
-        userDAO.recordLoginFailure(42L, 4, 5, 15);
+        userDAO.recordLoginFailure(42L, 5, 15);
 
         ArgumentCaptor<String> sql = ArgumentCaptor.forClass(String.class);
         verify(connection).prepareStatement(sql.capture());
         org.junit.jupiter.api.Assertions.assertEquals(SQL_FAIL, sql.getValue());
-        verify(statement).setInt(1, 5);   // failed_attempts = current + 1
-        verify(statement).setInt(2, 5);   // IF(new_count >= max_attempts) ...
-        verify(statement).setInt(3, 5);   // ... max_attempts
-        verify(statement).setInt(4, 15);  // ... lockout window in minutes
-        verify(statement).setLong(5, 42L);
+        verify(statement).setInt(1, 5);   // max_attempts in the locked_until IF
+        verify(statement).setInt(2, 15);  // lockout window in minutes
+        verify(statement).setLong(3, 42L);
         verify(statement).executeUpdate();
     }
 
@@ -161,13 +161,11 @@ class UserDAOUnitTest {
     void recordLoginFailureBelowThresholdStillIncrements() throws SQLException {
         when(connection.prepareStatement(anyString())).thenReturn(statement);
 
-        userDAO.recordLoginFailure(7L, 0, 5, 15);
+        userDAO.recordLoginFailure(7L, 5, 15);
 
-        verify(statement).setInt(1, 1);   // current 0 -> new count 1
-        verify(statement).setInt(2, 1);   // 1 < 5 -> IF false, lock not armed
-        verify(statement).setInt(3, 5);
-        verify(statement).setInt(4, 15);
-        verify(statement).setLong(5, 7L);
+        verify(statement).setInt(1, 5);   // max_attempts
+        verify(statement).setInt(2, 15);  // lockout window in minutes
+        verify(statement).setLong(3, 7L);
     }
 
     /* ---- UserRecord lockout predicate ---------------------------------- */

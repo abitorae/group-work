@@ -135,14 +135,14 @@ class UserDAOIT {
 
         // 4 failures: counter climbs, no lock yet.
         for (int i = 0; i < 4; i++) {
-            userDAO.recordLoginFailure(id, i, 5, 15);
+            userDAO.recordLoginFailure(id, 5, 15);
         }
         UserDAO.UserRecord after4 = userDAO.findByUsername("carol");
         assertEquals(4, after4.failedAttempts());
         assertNull(after4.lockedUntil());
 
         // 5th failure reaches the threshold -> locked_until is set in the future.
-        userDAO.recordLoginFailure(id, 4, 5, 15);
+        userDAO.recordLoginFailure(id, 5, 15);
         UserDAO.UserRecord after5 = userDAO.findByUsername("carol");
         assertEquals(5, after5.failedAttempts());
         assertNotNull(after5.lockedUntil());
@@ -155,7 +155,7 @@ class UserDAOIT {
         UserDAO.UserRecord before = userDAO.findByUsername("dave");
         long id = before.id();
 
-        userDAO.recordLoginFailure(id, 4, 5, 15); // arm the lock
+        userDAO.recordLoginFailure(id, 5, 15); // arm the lock
         UserDAO.UserRecord locked = userDAO.findByUsername("dave");
         assertTrue(locked.isLocked(Instant.now()));
 

@@ -199,8 +199,12 @@ public class HomeServlet extends HttpServlet {
         return sb.toString();
     }
 
-    /** Minimal HTML escaping for text injected into element bodies/attributes. */
-    private static String escape(String s) {
+    /**
+     * Minimal HTML escaping for text injected into element bodies/attributes.
+     * Package-private (not private) so the pure escaping logic can be unit
+     * tested directly without a servlet container; visibility only.
+     */
+    static String escape(String s) {
         if (s == null) {
             return "";
         }
