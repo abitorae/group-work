@@ -97,7 +97,14 @@
             card_loans_desc: '查看当前借阅与到期日期，在线办理续借。',
             card_stats_title: '活动与公告',
             card_stats_desc: '图书馆讲座、展览与开放时间的最新通知。',
-            tag_coming_soon: '即将开放',
+            home_search_label: '检索词',
+            home_search_placeholder: '书名、著者、主题或索书号',
+            home_search_btn: '检索',
+            home_search_empty: '未找到匹配的馆藏',
+            home_loans_empty: '当前没有借阅',
+            home_due: '到期',
+            home_available: '可借',
+            home_events_empty: '暂无活动公告',
 
             /* error (error.html) */
             title_error: '出错了 :-(',
@@ -189,7 +196,14 @@
             card_loans_desc: 'See your current loans and due dates, and renew online.',
             card_stats_title: 'Events & Notices',
             card_stats_desc: 'Lectures, exhibitions and opening-hours notices from the library.',
-            tag_coming_soon: 'Coming soon',
+            home_search_label: 'Search term',
+            home_search_placeholder: 'Title, author, subject or call number',
+            home_search_btn: 'Search',
+            home_search_empty: 'No matching holdings',
+            home_loans_empty: 'No active loans',
+            home_due: 'Due',
+            home_available: 'Available',
+            home_events_empty: 'No upcoming events',
 
             /* error (error.html) */
             title_error: 'Oops :-(',

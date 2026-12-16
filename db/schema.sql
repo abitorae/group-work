@@ -1,4 +1,9 @@
 -- Idempotent schema for the groupwork application.
+-- Pin the session charset so seed rows (and any manual load) are interpreted as
+-- UTF-8 even when the server default is latin1. Without this, a client that
+-- negotiates latin1 stores the UTF-8 bytes double-encoded (e.g. "三体" becomes
+-- "ä¸‰ä½“"), which then breaks LIKE searches from the app.
+SET NAMES utf8mb4;
 CREATE DATABASE IF NOT EXISTS groupwork
     CHARACTER SET utf8mb4
     COLLATE utf8mb4_unicode_ci;
@@ -32,3 +37,93 @@ CREATE TABLE IF NOT EXISTS users (
 -- successful login.
 INSERT IGNORE INTO users (username, password) VALUES
     ('admin', '$2a$10$s/0hB1ZRsY7kck02bZloFe1boevZHCJ9AWbLGBz9rsJroXFUy7w2i');
+
+-- ============================================================================
+-- Reader-portal tables (P2 #16): catalogue, loans, events.
+-- All additive and idempotent (CREATE TABLE IF NOT EXISTS + seed INSERT guarded
+-- by NOT EXISTS), matching the style of the users table above.
+-- ============================================================================
+
+-- Catalogue: books / collections for the search box.
+CREATE TABLE IF NOT EXISTS books (
+    id              INT UNSIGNED NOT NULL AUTO_INCREMENT,
+    title           VARCHAR(255) NOT NULL,
+    author          VARCHAR(128) NOT NULL,
+    isbn            VARCHAR(32)  NULL,
+    call_number     VARCHAR(64)  NULL,
+    subject         VARCHAR(128) NULL,
+    total_count     INT UNSIGNED NOT NULL DEFAULT 1,
+    available_count INT UNSIGNED NOT NULL DEFAULT 1,
+    created_at      TIMESTAMP    NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (id),
+    UNIQUE KEY uq_books_isbn (isbn),
+    KEY idx_books_title (title),
+    KEY idx_books_author (author)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+-- Loans / checkout: one row per borrowed copy, linked to the reader (users.id)
+-- and the catalogue item (books.id). returned_at NULL means currently on loan.
+CREATE TABLE IF NOT EXISTS loans (
+    id          INT UNSIGNED NOT NULL AUTO_INCREMENT,
+    user_id     INT UNSIGNED NOT NULL,
+    book_id     INT UNSIGNED NOT NULL,
+    borrowed_at TIMESTAMP    NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    due_date    DATE         NOT NULL,
+    returned_at DATETIME     NULL,
+    PRIMARY KEY (id),
+    UNIQUE KEY uq_loans_user_book_due (user_id, book_id, due_date),
+    KEY idx_loans_user (user_id),
+    KEY idx_loans_book (book_id),
+    CONSTRAINT fk_loans_user FOREIGN KEY (user_id) REFERENCES users (id),
+    CONSTRAINT fk_loans_book FOREIGN KEY (book_id) REFERENCES books (id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+-- Events / announcements: upcoming library activities and notices.
+CREATE TABLE IF NOT EXISTS events (
+    id         INT UNSIGNED NOT NULL AUTO_INCREMENT,
+    title      VARCHAR(255) NOT NULL,
+    body       TEXT         NULL,
+    starts_at  DATETIME     NOT NULL,
+    created_at TIMESTAMP    NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (id),
+    UNIQUE KEY uq_events_title_start (title, starts_at),
+    KEY idx_events_starts (starts_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+-- Demo catalogue rows so the home page is not empty on a fresh install.
+-- The NOT EXISTS guard makes the seed strictly idempotent: it runs only while
+-- the table is empty, so re-running schema.sql never duplicates rows.
+INSERT INTO books (title, author, isbn, call_number, subject, total_count, available_count)
+SELECT s.title, s.author, s.isbn, s.call_number, s.subject, s.total_count, s.available_count
+FROM (
+    SELECT '三体'               AS title, '刘慈欣'            AS author, '9787536692930' AS isbn, 'I247.5/L'   AS call_number, '科幻'   AS subject, 5 AS total_count, 3 AS available_count
+    UNION ALL SELECT '活着',              '余华',               '9787506365437', 'I247.5/Y',   '小说',   3, 1
+    UNION ALL SELECT '百年孤独',          '加西亚·马尔克斯',    '9787544253994', 'I775.4/G',   '小说',   2, 2
+    UNION ALL SELECT '人类简史',          '尤瓦尔·赫拉利',      '9787508647357', 'K02/H',      '历史',   4, 4
+    UNION ALL SELECT '算法导论',          'Thomas H. Cormen',   '9787111407010', 'TP301.6/C',  '计算机', 2, 0
+    UNION ALL SELECT '小王子',            '圣埃克苏佩里',       '9787020042494', 'I565.8/S',   '童话',   6, 5
+) s
+WHERE NOT EXISTS (SELECT 1 FROM books);
+
+-- Demo loans for the seeded admin reader (id looked up by username so the seed
+-- stays valid even if the admin row's id differs). Seeded once per reader.
+INSERT INTO loans (user_id, book_id, due_date, returned_at)
+SELECT u.id, b.id, d.due, NULL
+FROM users u
+JOIN (SELECT '三体'       AS t, DATE_ADD(CURDATE(), INTERVAL 5 DAY)  AS due
+      UNION ALL SELECT '活着',      DATE_SUB(CURDATE(), INTERVAL 3 DAY)
+      UNION ALL SELECT '算法导论',  DATE_ADD(CURDATE(), INTERVAL 10 DAY)) d
+JOIN books b ON b.title = d.t
+WHERE u.username = 'admin'
+  AND NOT EXISTS (SELECT 1 FROM loans l WHERE l.user_id = u.id);
+
+-- Demo events / announcements (relative to install time, so a fresh install
+-- always has upcoming items). Seeded only while the table is empty.
+INSERT INTO events (title, body, starts_at)
+SELECT s.title, s.body, s.starts_at
+FROM (
+    SELECT '图书馆新书展'            AS title, '本馆新到一批中外文学与科技图书，欢迎到一层大厅阅览。' AS body, DATE_ADD(NOW(), INTERVAL 2 DAY) AS starts_at
+    UNION ALL SELECT '期末备考延长开放时间', '期末周图书馆开放时间延长至 22:30，请合理安排自习。', DATE_ADD(NOW(), INTERVAL 4 DAY)
+    UNION ALL SELECT '读书分享会：科幻之夜', '与读者共读《三体》，分享科幻阅读心得。', DATE_ADD(NOW(), INTERVAL 6 DAY)
+) s
+WHERE NOT EXISTS (SELECT 1 FROM events);

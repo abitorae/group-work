@@ -49,41 +49,43 @@
                 </header>
 
                 <div class="workspace__grid">
-                    <article class="shelf-card">
-                        <svg class="shelf-card__icon" viewBox="0 0 24 24" fill="none" stroke="currentColor"
-                             stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                            <circle cx="10.5" cy="10.5" r="6.5"></circle>
-                            <path d="m20 20-4.9-4.9"></path>
-                            <path d="M8 9.5h5M8 12h3"></path>
-                        </svg>
-                        <h2 class="shelf-card__title" data-i18n="card_search_title">馆藏检索</h2>
-                        <p class="shelf-card__desc" data-i18n="card_search_desc">按书名、著者、主题或索书号检索馆藏。</p>
-                        <span class="shelf-card__tag" data-i18n="tag_coming_soon">即将开放</span>
-                    </article>
+                    <section class="home-section home-section--search" aria-labelledby="home-search-title">
+                        <header class="home-section__head">
+                            <h2 id="home-search-title" class="home-section__title" data-i18n="card_search_title">馆藏检索</h2>
+                            <p class="home-section__desc" data-i18n="card_search_desc">按书名、著者、主题或索书号检索馆藏。</p>
+                        </header>
+                        <form class="search-form" method="get" action="/home.html" role="search">
+                            <label class="visually-hidden" for="catalogue-q" data-i18n="home_search_label">检索词</label>
+                            <input id="catalogue-q" class="search-form__input" type="search" name="q"
+                                   value="<!--SEARCH_Q-->"
+                                   placeholder="书名、著者、主题或索书号"
+                                   data-i18n-attr="placeholder:home_search_placeholder">
+                            <button class="btn btn--primary" type="submit" data-i18n="home_search_btn">检索</button>
+                        </form>
+                        <ul class="catalogue-list">
+                            <!--CATALOGUE_ROWS-->
+                        </ul>
+                    </section>
 
-                    <article class="shelf-card">
-                        <svg class="shelf-card__icon" viewBox="0 0 24 24" fill="none" stroke="currentColor"
-                             stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                            <path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H20v15H6.5A2.5 2.5 0 0 0 4 20.5z"></path>
-                            <path d="M4 20.5A2.5 2.5 0 0 1 6.5 18H20v3H6.5"></path>
-                            <path d="M9 8h6M9 11h4"></path>
-                        </svg>
-                        <h2 class="shelf-card__title" data-i18n="card_loans_title">我的借阅</h2>
-                        <p class="shelf-card__desc" data-i18n="card_loans_desc">查看当前借阅与到期日期，在线办理续借。</p>
-                        <span class="shelf-card__tag" data-i18n="tag_coming_soon">即将开放</span>
-                    </article>
+                    <section class="home-section home-section--loans" aria-labelledby="home-loans-title">
+                        <header class="home-section__head">
+                            <h2 id="home-loans-title" class="home-section__title" data-i18n="card_loans_title">我的借阅</h2>
+                            <p class="home-section__desc" data-i18n="card_loans_desc">查看当前借阅与到期日期。</p>
+                        </header>
+                        <ul class="loan-list">
+                            <!--LOANS_ROWS-->
+                        </ul>
+                    </section>
 
-                    <article class="shelf-card">
-                        <svg class="shelf-card__icon" viewBox="0 0 24 24" fill="none" stroke="currentColor"
-                             stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                            <path d="M4 4v16"></path>
-                            <path d="M4 20h16"></path>
-                            <path d="M8.5 17v-4.5M12.5 17V8.5M16.5 17v-2.5"></path>
-                        </svg>
-                        <h2 class="shelf-card__title" data-i18n="card_stats_title">活动与公告</h2>
-                        <p class="shelf-card__desc" data-i18n="card_stats_desc">图书馆讲座、展览与开放时间的最新通知。</p>
-                        <span class="shelf-card__tag" data-i18n="tag_coming_soon">即将开放</span>
-                    </article>
+                    <section class="home-section home-section--events" aria-labelledby="home-events-title">
+                        <header class="home-section__head">
+                            <h2 id="home-events-title" class="home-section__title" data-i18n="card_stats_title">活动与公告</h2>
+                            <p class="home-section__desc" data-i18n="card_stats_desc">图书馆讲座、展览与开放时间的最新通知。</p>
+                        </header>
+                        <ul class="event-list">
+                            <!--EVENTS_ROWS-->
+                        </ul>
+                    </section>
                 </div>
             </div>
         </div>

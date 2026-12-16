@@ -11,7 +11,7 @@ import jakarta.servlet.http.HttpServletRequest;
  * {@link HttpServletRequest#getRemoteAddr()}. The header is only trusted here
  * for logging/rate-limit-feeding purposes, not for authorization decisions.</p>
  */
-final class ClientIp {
+public final class ClientIp {
     private static final String XFF = "X-Forwarded-For";
 
     private ClientIp() {
@@ -21,7 +21,7 @@ final class ClientIp {
      * Returns the client IP, never {@code null}. A blank/invalid forwarding
      * header falls back to the socket peer address.
      */
-    static String of(HttpServletRequest req) {
+    public static String of(HttpServletRequest req) {
         String xff = req.getHeader(XFF);
         if (xff != null) {
             int comma = xff.indexOf(',');
