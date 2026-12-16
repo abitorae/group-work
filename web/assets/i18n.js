@@ -1,0 +1,339 @@
+/* ============================================================
+   校园图书馆 / Campus Library — bilingual UI strings (zh-CN / en)
+   Plain JS, no dependencies, no build step.
+
+   Usage:
+     - Elements carry data-i18n="key" and get their textContent
+       swapped when the language changes.
+     - Elements may carry data-i18n-attr="attr:key,attr2:key2"
+       to translate attributes (e.g. an aria-label).
+     - Dynamic text that is derived from URL params re-renders on
+       the document-level "langchange" event, e.g.
+         document.addEventListener('langchange', render);
+         I18N.t('msg_bad_credentials')
+
+   The choice is persisted in localStorage ('zw-lang'). With no
+   stored choice, the primary browser language decides: a zh
+   locale renders Chinese, anything else renders English. Chinese
+   is always the primary string set and is used as a fallback.
+   ============================================================ */
+(function (window, document) {
+    'use strict';
+
+    var STORAGE_KEY = 'zw-lang';
+    var SUPPORTED = { zh: true, en: true };
+
+    var STRINGS = {
+        /* ---------------- Chinese (primary) ---------------- */
+        zh: {
+            /* shared */
+            skip: '跳到主要内容',
+            brand: '校园图书馆',
+            lang_group: '语言 / Language',
+            nav_staff: '读者登录',
+            nav_signed_in: '已登录',
+            nav_notice: '页面提示',
+
+            /* login (index.html) */
+            title_login: '登录 · 校园图书馆',
+            login_kicker: '校园图书馆 · 读者服务',
+            login_hero_title: '欢迎回到校园图书馆',
+            login_hero_lead: '面向师生的图书馆服务门户。请使用读者账户登录，查询馆藏、管理借阅与续借。',
+            catalogue_label: '馆藏目录',
+            brand_cn: '校园图书馆',
+            mission: '为师生读者服务的图书馆门户',
+            dept: '读者服务 · 借阅与归还',
+            spec_pw_label: '密码上限',
+            spec_pw_value: '72 字节',
+            spec_rules_label: '校验规则',
+            spec_rules_value: '4 条',
+            login_card_kicker: '读者登录',
+            login_title: '登录',
+            label_username: '用户名',
+            label_password: '密码',
+            btn_login: '登录',
+            noscript_login: '本页面需要启用 JavaScript 才能显示登录提示信息。',
+            footer_no_account: '还没有账户？',
+            footer_go_register: '去注册',
+            msg_bad_credentials: '用户名或密码错误',
+            msg_service_unavailable: '服务暂时不可用，请稍后再试',
+            msg_registered_ok: '注册成功，请登录',
+
+            /* register (register.html) */
+            title_register: '注册 · 校园图书馆',
+            register_kicker: '校园图书馆 · 读者登记',
+            register_hero_title: '成为校园图书馆的读者',
+            register_hero_lead: '创建读者账户，即可查询馆藏、借阅图书与办理续借。密码最长 72 字节，按 UTF-8 校验。',
+            register_card_kicker: '读者登记 / Reader Registration',
+            register_title: '创建账户',
+            label_confirm: '确认密码',
+            rule_length: '长度至少为8个字符，最多72字节',
+            rule_upper: '包含至少一个大写字母',
+            rule_lower: '包含至少一个小写字母',
+            rule_number: '包含至少一个数字',
+            toggle_show_password: '显示密码',
+            toggle_hide_password: '隐藏密码',
+            mismatch: '两次输入的密码不一致！',
+            btn_register: '注册',
+            footer_have_account: '已有账号？',
+            footer_go_login: '去登录',
+            reg_err_dup: '该用户名已被注册',
+            reg_err_empty: '用户名和密码不能为空',
+            reg_err_invalid: '用户名不能超过 64 个字符',
+            reg_err_weak: '密码需为 8 个字符以上（UTF-8 不超过 72 字节），且包含大写字母、小写字母和数字',
+            reg_err_match: '两次输入的密码不一致！',
+            reg_err_db: '服务暂时不可用，请稍后再试',
+
+            /* home (home.html) */
+            title_home: '主页 · 校园图书馆',
+            home_kicker: '校园图书馆 · 读者主页',
+            home_welcome: '登录成功',
+            home_welcome_user: '登录成功，欢迎 {user}',
+            home_lead: '您的图书馆服务主页：馆藏检索、我的借阅与活动公告。',
+            btn_logout: '退出登录',
+            card_search_title: '馆藏检索',
+            card_search_desc: '按书名、著者、主题或索书号检索馆藏。',
+            card_loans_title: '我的借阅',
+            card_loans_desc: '查看当前借阅与到期日期，在线办理续借。',
+            card_stats_title: '活动与公告',
+            card_stats_desc: '图书馆讲座、展览与开放时间的最新通知。',
+            tag_coming_soon: '即将开放',
+
+            /* error (error.html) */
+            title_error: '出错了 :-(',
+            error_kicker: '校园图书馆 · 馆藏卡片',
+            error_hero_title: '这条记录不在馆藏中',
+            error_hero_lead: '这个地址没有内容，或者服务暂时不可用。',
+            error_card_label: '馆藏卡片',
+            error_record_name: '未找到记录',
+            error_mission: '这个索书号下没有对应的馆藏记录，或资料已暂时下架。',
+            spec_error_label: '错误码',
+            spec_advice_label: '建议',
+            spec_advice_value: '稍后重试',
+            error_card_kicker: '页面提示',
+            error_title: '出错了',
+            error_copy: '请求的页面不存在，或服务暂时不可用。',
+            btn_back: '返回登录页'
+        },
+
+        /* ---------------- English (alternate) ---------------- */
+        en: {
+            /* shared */
+            skip: 'Skip to main content',
+            brand: 'Campus Library',
+            lang_group: 'Language',
+            nav_staff: 'Reader Sign-in',
+            nav_signed_in: 'Signed in',
+            nav_notice: 'Page notice',
+
+            /* login (index.html) */
+            title_login: 'Sign in · Campus Library',
+            login_kicker: 'Campus Library · Reader Services',
+            login_hero_title: 'Welcome back to Campus Library',
+            login_hero_lead: "The library's service portal for faculty and students. Sign in with your reader account to search the collection, manage loans and renewals.",
+            catalogue_label: 'Catalogue',
+            brand_cn: 'Campus Library',
+            mission: 'A library portal for faculty and students',
+            dept: 'Reader Services · Loans & Returns',
+            spec_pw_label: 'Password limit',
+            spec_pw_value: '72 bytes',
+            spec_rules_label: 'Validation rules',
+            spec_rules_value: '4 checks',
+            login_card_kicker: 'Reader Sign-in',
+            login_title: 'Sign in',
+            label_username: 'Username',
+            label_password: 'Password',
+            btn_login: 'Sign in',
+            noscript_login: 'This page requires JavaScript to display sign-in messages.',
+            footer_no_account: "Don't have an account?",
+            footer_go_register: 'Create one',
+            msg_bad_credentials: 'Wrong username or password',
+            msg_service_unavailable: 'Service temporarily unavailable. Please try again later.',
+            msg_registered_ok: 'Registration successful. Please sign in.',
+
+            /* register (register.html) */
+            title_register: 'Register · Campus Library',
+            register_kicker: 'Campus Library · Reader Registration',
+            register_hero_title: 'Become a Campus Library reader',
+            register_hero_lead: 'Create a reader account to search the collection, borrow books and renew loans. Passwords are limited to 72 bytes, validated as UTF-8.',
+            register_card_kicker: 'Reader Registration',
+            register_title: 'Create account',
+            label_confirm: 'Confirm password',
+            rule_length: 'At least 8 characters, at most 72 bytes',
+            rule_upper: 'Contains at least one uppercase letter',
+            rule_lower: 'Contains at least one lowercase letter',
+            rule_number: 'Contains at least one number',
+            toggle_show_password: 'Show password',
+            toggle_hide_password: 'Hide password',
+            mismatch: 'Passwords do not match!',
+            btn_register: 'Register',
+            footer_have_account: 'Already have an account?',
+            footer_go_login: 'Sign in',
+            reg_err_dup: 'This username is already taken',
+            reg_err_empty: 'Username and password cannot be empty',
+            reg_err_invalid: 'Username cannot exceed 64 characters',
+            reg_err_weak: 'Password must be at least 8 characters (no more than 72 UTF-8 bytes) and include an uppercase letter, a lowercase letter, and a number',
+            reg_err_match: 'Passwords do not match!',
+            reg_err_db: 'Service temporarily unavailable. Please try again later.',
+
+            /* home (home.html) */
+            title_home: 'Home · Campus Library',
+            home_kicker: 'Campus Library · Reader Home',
+            home_welcome: 'Signed in successfully',
+            home_welcome_user: 'Welcome, {user}',
+            home_lead: 'Your library home: collection search, your loans, and events & notices.',
+            btn_logout: 'Sign out',
+            card_search_title: 'Search the collection',
+            card_search_desc: 'Find holdings by title, author, subject, or call number.',
+            card_loans_title: 'My Loans',
+            card_loans_desc: 'See your current loans and due dates, and renew online.',
+            card_stats_title: 'Events & Notices',
+            card_stats_desc: 'Lectures, exhibitions and opening-hours notices from the library.',
+            tag_coming_soon: 'Coming soon',
+
+            /* error (error.html) */
+            title_error: 'Oops :-(',
+            error_kicker: 'Campus Library · Catalogue Card',
+            error_hero_title: 'This record is not in the collection',
+            error_hero_lead: 'There is nothing at this address, or the service is temporarily unavailable.',
+            error_card_label: 'Catalogue Card',
+            error_record_name: 'No Record Found',
+            error_mission: 'There is no record under this call number, or the item has been withdrawn.',
+            spec_error_label: 'Error code',
+            spec_advice_label: 'Advice',
+            spec_advice_value: 'Try again later',
+            error_card_kicker: 'Page notice',
+            error_title: 'Something went wrong',
+            error_copy: 'The requested page does not exist, or the service is temporarily unavailable.',
+            btn_back: 'Back to sign in'
+        }
+    };
+
+    var current = detectLang();
+
+    function detectLang() {
+        var saved = null;
+        try { saved = window.localStorage.getItem(STORAGE_KEY); } catch (e) { /* private mode */ }
+        if (saved && SUPPORTED[saved]) { return saved; }
+
+        // Default to the primary browser language: zh -> Chinese, else English.
+        var primary = '';
+        if (window.navigator) {
+            if (window.navigator.languages && window.navigator.languages.length) {
+                primary = window.navigator.languages[0] || '';
+            } else {
+                primary = window.navigator.language || '';
+            }
+        }
+        return /^zh\b/i.test(primary) ? 'zh' : 'en';
+    }
+
+    function has(table, key) {
+        return !!table && Object.prototype.hasOwnProperty.call(table, key);
+    }
+
+    function t(key) {
+        var table = STRINGS[current] || STRINGS.zh;
+        if (has(table, key)) { return table[key]; }
+        if (has(STRINGS.zh, key)) { return STRINGS.zh[key]; }
+        return '';
+    }
+
+    function translateAttributes(root) {
+        var nodes = root.querySelectorAll('[data-i18n-attr]');
+        for (var i = 0; i < nodes.length; i++) {
+            var el = nodes[i];
+            var spec = el.getAttribute('data-i18n-attr') || '';
+            var pairs = spec.split(',');
+            for (var j = 0; j < pairs.length; j++) {
+                var idx = pairs[j].indexOf(':');
+                if (idx < 0) { continue; }
+                var attr = pairs[j].slice(0, idx).trim();
+                var key = pairs[j].slice(idx + 1).trim();
+                var val = t(key);
+                if (attr && val) { el.setAttribute(attr, val); }
+            }
+        }
+    }
+
+    function syncToggleState(root) {
+        var btns = root.querySelectorAll('[data-lang-toggle]');
+        for (var i = 0; i < btns.length; i++) {
+            var on = btns[i].getAttribute('data-lang-toggle') === current;
+            btns[i].setAttribute('aria-pressed', on ? 'true' : 'false');
+        }
+    }
+
+    function apply() {
+        var root = document;
+
+        // Swap every text-bearing element.
+        var nodes = root.querySelectorAll('[data-i18n]');
+        for (var i = 0; i < nodes.length; i++) {
+            var key = nodes[i].getAttribute('data-i18n');
+            var val = t(key);
+            if (val !== '') { nodes[i].textContent = val; }
+        }
+
+        translateAttributes(root);
+        syncToggleState(root);
+
+        // Reflect the active language on <html> for CSS + assistive tech.
+        document.documentElement.lang = current === 'en' ? 'en' : 'zh-CN';
+        document.documentElement.setAttribute('data-lang', current);
+
+        // Let page scripts re-render param-driven text in the new language.
+        var evt;
+        try {
+            evt = new CustomEvent('langchange', { detail: { lang: current } });
+        } catch (e) {
+            evt = document.createEvent('CustomEvent');
+            evt.initCustomEvent('langchange', false, false, { lang: current });
+        }
+        document.dispatchEvent(evt);
+    }
+
+    function setLang(lang) {
+        if (!SUPPORTED[lang] || lang === current) {
+            if (SUPPORTED[lang]) { apply(); }
+            return;
+        }
+        current = lang;
+        try { window.localStorage.setItem(STORAGE_KEY, lang); } catch (e) { /* private mode */ }
+        document.documentElement.lang = current === 'en' ? 'en' : 'zh-CN';
+        document.documentElement.setAttribute('data-lang', current);
+        apply();
+    }
+
+    function toggleLang() {
+        setLang(current === 'zh' ? 'en' : 'zh');
+    }
+
+    // Click handling for the nav 中文/EN switch (delegated so it works on every page).
+    document.addEventListener('click', function (e) {
+        var target = e.target;
+        if (!target || !target.closest) { return; }
+        var btn = target.closest('[data-lang-toggle]');
+        if (!btn) { return; }
+        setLang(btn.getAttribute('data-lang-toggle'));
+    });
+
+    window.I18N = {
+        t: t,
+        apply: apply,
+        setLang: setLang,
+        toggleLang: toggleLang,
+        getLang: function () { return current; },
+        strings: STRINGS
+    };
+
+    // The script sits at the end of <body>, but wait for full parsing in
+    // case it is ever moved; <html lang> is set immediately either way.
+    document.documentElement.lang = current === 'en' ? 'en' : 'zh-CN';
+    document.documentElement.setAttribute('data-lang', current);
+    if (document.readyState === 'loading') {
+        document.addEventListener('DOMContentLoaded', apply);
+    } else {
+        apply();
+    }
+})(window, document);

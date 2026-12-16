@@ -1,20 +1,48 @@
-# group-work
+# Campus Library — Reader Services Portal
 
-> This README is in English. 中文版本见 [README.md](README.md)。
+> This README is in English. 中文版本见 [README.md](README.md).
 
-A small Java login/registration servlet (Jakarta Servlet 6.0, Tomcat 10) backed by MariaDB,
-containerized and deployable with **docker-compose** or **podman kube play**.
+**Campus Library / 校园图书馆** — a library service portal for faculty and students
+
+A Java login/registration servlet app (Jakarta Servlet 6.0, Tomcat 10) backed by MariaDB 11,
+containerized and deployable with **docker-compose** or **podman kube play**. The UI uses a warm
+paper + library-green theme, serif display type, and a catalogue-card brand mark.
 
 ## Features
 
 - Login form (`web/index.html`) + login servlet (`/login`) validating against MariaDB
 - Registration form (`web/register.html`) + servlet (`/register`) with server-side password policy (>=8 chars, upper/lower/digit, <=72 UTF-8 bytes) and BCrypt hashing
-- Welcome page (`web/home.html`) reached after a successful login
-- Shared error page (`web/error.html`, mapped in `web.xml` for 404 / 500 / uncaught exceptions)
-- Maven WAR build (`ROOT.war`, deployed as `/` on Tomcat 10)
+- Reader home page (`web/home.html`) reached after a successful login
+- Shared error page (`web/error.html`, mapped in `web/WEB-INF/web.xml` for 404 / 500 / uncaught exceptions)
+- Maven WAR build (`target/ROOT.war`, deployed as `/` on Tomcat 10)
 - Two images: app (`Dockerfile`, Tomcat + headless JRE) and db (`Dockerfile.db`, MariaDB 11 + seeded schema)
 - Two equivalent deployment paths: `docker-compose.yml` and `pod.yaml`
 - CI: GitHub Actions builds and pushes the app image to GHCR
+
+## UI / Design
+
+All static assets live under `web/`, which is also the WAR's webcontent root (see
+`warSourceDirectory` in `pom.xml`):
+
+```
+web/
+├── index.html register.html home.html error.html   # the 4 pages (login / register / reader home / error)
+├── favicon.ico                                     # site icon
+├── css/main.css                                    # page styles (warm paper + library green)
+├── assets/system.css                               # design-system base styles
+├── assets/system.js                                # design-system base behaviour
+├── assets/motion.css / motion.js                   # entrance + micro-motion
+├── assets/ui/base.css / ui.js                      # design kit (UI-fragment base for data-ui fragments)
+└── WEB-INF/web.xml                                 # error-page mapping
+```
+
+**Theme**: warm paper background (`#f3ede0`), library-green primary, serif display type, catalogue
+cards and book-spine ornament; the brand mark is an open book ("校园图书馆 / Campus Library").
+
+**Design gate**: the UI was validated with the taste-skill consistency gate. Records live in
+`.taste-skill/gate.json` (latest round `status: pass`, plus `web/.taste-skill/build.done.json` and
+`waivers.json`). To re-run the design gate, use the design skill's `gate.mjs` script against `web/`;
+do not delete the gate records.
 
 ## Repository layout
 
@@ -22,19 +50,23 @@ containerized and deployable with **docker-compose** or **podman kube play**.
 group-work/
 ├── src/groupwork/auth/    # Servlets (LoginServlet, RegisterServlet)
 ├── src/groupwork/db/      # DB helper (Dao)
-├── web/                   # index.html, register.html, home.html, error.html, WEB-INF/web.xml
+├── web/                   # 4 pages + css/ + assets/ (design kit) + favicon.ico + WEB-INF/web.xml
 ├── db/schema.sql          # Idempotent schema + seed user admin (password stored as a BCrypt hash)
 ├── Dockerfile             # App image: Maven build → Tomcat 10 + headless JRE 21
 ├── Dockerfile.db          # DB image: mariadb:11 + db/schema.sql
 ├── docker-compose.yml     # db + app, healthcheck, DB_URL=jdbc:mariadb://db:3306/groupwork
-├── pod.yaml               # podman-native equivalent (Pod spec, probes check db readiness)
-├── entrypoint.sh          # Execs catalina.sh run
-├── .env.example           # Environment variable template (compose does not read it)
+├── pod.yaml               # podman-native equivalent (Pod spec; podman kube play supports only livenessProbe)
+├── entrypoint.sh          # Container entrypoint: export DB env, wait for DB (optional), exec catalina.sh run
+├── .env.example           # Environment variable template (the Compose CLI reads .env for ${VAR} interpolation)
 ├── .dockerignore          # Build-context exclusions
 ├── pom.xml                # Maven (war, Java 21, jakarta.servlet-api, mariadb-java-client, jbcrypt)
-├── podman.md              # Podman usage notes
+├── podman.md              # Podman usage notes (Chinese)
 └── .github/workflows/build.yml   # Build + push to GHCR (push to main + nightly)
 ```
+
+> **`target/` is the Maven build-output directory — do not commit it and do not serve it as static
+> content.** Its `ROOT/` and `ROOT.war` may be stale. Deploy by building the image with `Dockerfile`,
+> or run `mvn clean package` locally first.
 
 ## Prerequisites
 
@@ -44,10 +76,11 @@ group-work/
 ## Local build (non-container)
 
 ```sh
-mvn clean package  # -> target/ROOT.war
+mvn clean package  # -> target/ROOT.war (and exploded target/ROOT)
 ```
 
-The app reads the **external** MariaDB connection settings from environment variables **at runtime** (`mvn package` itself does not need them; defaults shown below):
+The app reads the **external** MariaDB connection settings from environment variables **at runtime**
+(`mvn package` itself does not need them; defaults shown below):
 
 ```sh
 export DB_URL="jdbc:mariadb://127.0.0.1:3306/groupwork"
@@ -77,11 +110,9 @@ Teardown:
 docker compose down        # add -v to also drop the db-data volume
 ```
 
-**Credentials** come from `docker-compose.yml` (and `Dockerfile.db`): database/user `groupwork`, password `groupwork_pw`, seeded login `admin` / `123456` (stored as a BCrypt hash in the database). Override via the env vars in the Configuration section.
+**Credentials** come from `docker-compose.yml` (and `Dockerfile.db`): database/user `groupwork`, password `groupwork_pw`, seeded login `admin` / `123456` (stored as a BCrypt hash in the database). The database is published on host port **3307** (`3307:3306`), so a local client can connect to `localhost:3307`. Override via the env vars in the Configuration section.
 
 ## Run with Podman (kube play)
-
-`pod.yaml` mirrors `docker-compose.yml` as a single Pod. A Pod has no `depends_on`, and an init container cannot wait for the db of the same pod (it would deadlock), so db readiness is reported by `startupProbe` / `readinessProbe` on the db container.
 
 ```sh
 podman build -f Dockerfile    -t groupwork-app:latest .
@@ -95,18 +126,19 @@ Teardown:
 podman kube down pod.yaml
 ```
 
-The db is reached at `127.0.0.1:3306` **inside the pod** (containers share the pod network namespace), so `pod.yaml` sets `DB_URL=jdbc:mariadb://127.0.0.1:3306/groupwork`, unlike the compose service name `db`. The Podman `db-data` volume is an `emptyDir` — ephemeral unless you switch it to a persistent volume claim. See `podman.md` for details.
+A Pod has no `depends_on`; `podman kube play` supports only `livenessProbe` (`startupProbe` / `readinessProbe` are silently dropped), so `pod.yaml` declares no probes and db readiness is handled app-side (`WAIT_FOR_DB` in `entrypoint.sh`). The db is reached at `127.0.0.1:3306` **inside the pod** (containers share the pod network namespace), so `pod.yaml` sets `DB_URL=jdbc:mariadb://127.0.0.1:3306/groupwork`, unlike the compose service name `db`. The Podman `db-data` volume is an `emptyDir` — ephemeral unless you switch it to a persistent volume claim. See `podman.md` for details.
 
 ## Configuration
 
 | Variable      | Default                                       | Used by      | Notes                              |
 |---------------|-----------------------------------------------|--------------|------------------------------------|
 | `DB_URL`      | `jdbc:mariadb://127.0.0.1:3306/groupwork`     | App          | Compose uses `db:3306` instead     |
-| `DB_NAME`     | `groupwork`                                   | Db image     | MariaDB database name              |
+| `DB_NAME`     | `groupwork`                                   | Informational | Exported by `entrypoint.sh`; read by neither the app nor the db image |
 | `DB_USER`     | `groupwork`                                   | App / Db     | MariaDB application user           |
 | `DB_PASSWORD` | `groupwork_pw`                                | App / Db     | MariaDB application user password  |
+| `WAIT_FOR_DB` | unset (no wait)                               | Entrypoint   | Set to `1` to wait for the DB port before starting Tomcat; only needed for standalone `docker run` / `podman run` |
 
-`docker compose` maps the database to host port `3307` (`3307:3306`), so a local DB client can connect to `localhost:3307`; containers still talk to each other over the service name `db:3306`. The `.env.example` file in the repo is only a template — compose does not read `.env` automatically.
+`docker compose` maps the database to host port `3307` (`3307:3306`), so a local DB client can connect to `localhost:3307`; containers still talk to each other over the service name `db:3306`. The Compose CLI reads `.env` for `${VAR}` interpolation; this project's `docker-compose.yml` has no such references, so `.env` has no effect here (`.env.example` is only a template).
 
 ## CI
 
@@ -121,4 +153,5 @@ ghcr.io/abitorae/group-work:latest
 - Passwords are stored as **BCrypt** hashes (`cost=10`); plaintext rows left by older builds are transparently upgraded on the first successful login.
 - No connection pooling; each login opens a `DriverManager` connection.
 - `web/WEB-INF/web.xml` only declares error pages (servlets are registered via `@WebServlet`).
-- `home.html` is a placeholder welcome page; no session/authorization is enforced after login.
+- `home.html` is a placeholder reader-home page; no session/authorization is enforced after login.
+- `target/` must not be committed or served directly (see the warning above).

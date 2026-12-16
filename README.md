@@ -1,20 +1,46 @@
-# group-work
+# 校园图书馆 / Campus Library — 读者服务门户
 
 > 本 README 默认中文；English version available in [README.en.md](README.en.md).
 
-一个基于 Java 的登录/注册 Servlet（Jakarta Servlet 6.0，Tomcat 10），后端使用 MariaDB，
-可通过 **docker-compose** 或 **podman kube play** 容器化部署。
+**校园图书馆 / Campus Library** —— 面向师生的图书馆服务门户 / A library service portal for faculty and students
+
+一个基于 Java 的登录/注册 Servlet 应用（Jakarta Servlet 6.0，Tomcat 10），后端使用 MariaDB 11，
+可通过 **docker-compose** 或 **podman kube play** 容器化部署。界面采用暖纸色 + 图书馆绿的书卷主题，
+衬线展示字体与馆藏卡片式品牌标记。
 
 ## 功能特性
 
 - 登录表单（`web/index.html`）+ 登录 Servlet（`/login`），校验 MariaDB 中的用户
 - 注册表单（`web/register.html`）+ 注册 Servlet（`/register`），服务端执行密码策略校验（≥8 字符、含大写/小写/数字、UTF-8 ≤72 字节）并以 BCrypt 哈希存储
-- 登录成功后跳转的欢迎页（`web/home.html`）
-- 统一错误页（`web/error.html`，由 `web.xml` 映射 404 / 500 / 未捕获异常）
-- Maven WAR 构建（`ROOT.war`，部署为 Tomcat 10 的 `/`）
-- 两个镜像：应用（`Dockerfile`，Tomcat + headless JRE）与数据库（`Dockerfile.db`，MariaDB 11 + 初始化 schema）
+- 登录成功后的读者主页（`web/home.html`）
+- 统一错误页（`web/error.html`，由 `web/WEB-INF/web.xml` 映射 404 / 500 / 未捕获异常）
+- Maven WAR 构建（`target/ROOT.war`，部署为 Tomcat 10 的 `/`）
+- 两个镜像：应用（`Dockerfile`，Tomcat + headless JRE 21）与数据库（`Dockerfile.db`，MariaDB 11 + 初始化 schema）
 - 两条等效的部署路径：`docker-compose.yml` 与 `pod.yaml`
 - CI：GitHub Actions 构建应用镜像并推送到 GHCR
+
+## 界面 / 设计
+
+全部静态资源统一放在 `web/` 下，WAR 的 webcontent 根即 `web/`（见 `pom.xml` 的 `warSourceDirectory`）：
+
+```
+web/
+├── index.html register.html home.html error.html   # 4 个页面（登录 / 注册 / 读者主页 / 错误）
+├── favicon.ico                                     # 站点图标
+├── css/main.css                                    # 页面样式（暖纸 + 图书馆绿）
+├── assets/system.css                               # 设计系统基础样式
+├── assets/system.js                                # 设计系统基础行为
+├── assets/motion.css / motion.js                   # 入场与微动效
+├── assets/ui/base.css / ui.js                      # 设计套件（UI 片段基座，供 data-ui 片段使用）
+└── WEB-INF/web.xml                                 # 错误页映射
+```
+
+**主题**：暖纸底色（`#f3ede0`）、图书馆绿主色、衬线展示字体、馆藏卡片与书脊装饰；品牌标记为一本翻开的书
+（“校园图书馆 / Campus Library”）。
+
+**设计门禁**：界面由 taste-skill 通过一致性门禁校验，记录保存在 `.taste-skill/gate.json`（最新一轮
+`status: pass`，另有 `web/.taste-skill/build.done.json` 与 `waivers.json`）。如需重新跑一遍设计门禁，
+请使用属于“设计技能”的 `gate.mjs` 脚本对 `web/` 重新执行；门禁记录请勿删除。
 
 ## 仓库结构
 
@@ -22,19 +48,23 @@
 group-work/
 ├── src/groupwork/auth/    # Servlet（LoginServlet、RegisterServlet）
 ├── src/groupwork/db/      # 数据库辅助类（Dao）
-├── web/                   # index.html、register.html、home.html、error.html、WEB-INF/web.xml
+├── web/                   # 4 个页面 + css/ + assets/（设计套件）+ favicon.ico + WEB-INF/web.xml
 ├── db/schema.sql          # 幂等 schema + 种子用户 admin（密码以 BCrypt 哈希存储）
 ├── Dockerfile             # 应用镜像：Maven 构建 → Tomcat 10 + headless JRE 21
 ├── Dockerfile.db          # 数据库镜像：mariadb:11 + db/schema.sql
 ├── docker-compose.yml     # db + app，健康检查，DB_URL=jdbc:mariadb://db:3306/groupwork
-├── pod.yaml               # podman 原生等效配置（Pod 规范，probe 探活数据库）
-├── entrypoint.sh          # 执行 catalina.sh run
-├── .env.example           # 环境变量模板（compose 不会自动读取）
+├── pod.yaml               # podman 原生等效配置（Pod 规范；podman kube play 不支持 startup/readiness probe）
+├── entrypoint.sh          # 容器入口：导出 DB 环境变量，等待 DB（可选），exec catalina.sh run
+├── .env.example           # 环境变量模板（compose CLI 会读取 .env 做 ${VAR} 插值）
 ├── .dockerignore          # 构建上下文排除项
 ├── pom.xml                # Maven（war，Java 21，jakarta.servlet-api，mariadb-java-client，jbcrypt）
-├── podman.md              # Podman 使用说明
+├── podman.md              # Podman 使用说明（中文）
 └── .github/workflows/build.yml   # 构建并推送到 GHCR（push 到 main + 每日定时）
 ```
+
+> **`target/` 是 Maven 构建产物目录，请勿提交到版本库、也不要作为静态目录对外提供。**
+> 其中的 `ROOT/`、`ROOT.war` 可能是过期的旧构建。部署请用 `Dockerfile` 现场构建，或在本地执行
+> `mvn clean package` 重新生成后再使用。
 
 ## 前置要求
 
@@ -44,7 +74,7 @@ group-work/
 ## 本地构建（非容器）
 
 ```sh
-mvn clean package  # -> target/ROOT.war
+mvn clean package  # -> target/ROOT.war（及解压后的 target/ROOT）
 ```
 
 应用在**运行**时通过环境变量连接**外部** MariaDB（`mvn package` 本身不需要它们，以下为默认值）：
@@ -77,11 +107,9 @@ curl -i -X POST -d "username=admin&password=123456" http://localhost:8080/login
 docker compose down        # 加 -v 可同时删除 db-data 数据卷
 ```
 
-**凭据**来自 `docker-compose.yml`（及 `Dockerfile.db`）：数据库/用户 `groupwork`，密码 `groupwork_pw`，种子登录账号 `admin` / `123456`（库内以 BCrypt 哈希存储）。可通过下方「配置」一节的环境变量覆盖。
+**凭据**来自 `docker-compose.yml`（及 `Dockerfile.db`）：数据库/用户 `groupwork`，密码 `groupwork_pw`，种子登录账号 `admin` / `123456`（库内以 BCrypt 哈希存储）。数据库端口映射为宿主机 **3307**（`3307:3306`），本机客户端可连 `localhost:3307`。可通过下方「配置」一节的环境变量覆盖。
 
 ## 使用 Podman 运行（kube play）
-
-`pod.yaml` 将 `docker-compose.yml` 镜像为单个 Pod。Pod 没有 `depends_on`，也不能用 init 容器等待同 Pod 内的 db（会死锁），因此数据库就绪改由 db 容器的 `startupProbe` / `readinessProbe` 探活。
 
 ```sh
 podman build -f Dockerfile    -t groupwork-app:latest .
@@ -95,18 +123,19 @@ podman kube play pod.yaml
 podman kube down pod.yaml
 ```
 
-数据库在 **Pod 内部**通过 `127.0.0.1:3306` 访问（容器共享 Pod 网络命名空间），因此 `pod.yaml` 设置 `DB_URL=jdbc:mariadb://127.0.0.1:3306/groupwork`，与 compose 的服务名 `db` 不同。Podman 的 `db-data` 卷是 `emptyDir`——除非改为持久卷声明（persistent volume claim），否则数据是临时的。详见 `podman.md`。
+Pod 没有 `depends_on`；`podman kube play` 仅支持 `livenessProbe`（`startupProbe` / `readinessProbe` 会被静默丢弃），因此 `pod.yaml` 不声明探针，数据库就绪由应用侧处理（`entrypoint.sh` 的 `WAIT_FOR_DB`）。数据库在 **Pod 内部** 通过 `127.0.0.1:3306` 访问（容器共享 Pod 网络命名空间），因此 `pod.yaml` 设置 `DB_URL=jdbc:mariadb://127.0.0.1:3306/groupwork`，与 compose 的服务名 `db` 不同。Podman 的 `db-data` 卷是 `emptyDir`——除非改为持久卷声明，否则数据是临时的。详见 `podman.md`。
 
 ## 配置
 
-| 变量           | 默认值                                        | 使用方      | 说明                              |
-|----------------|-----------------------------------------------|-------------|-----------------------------------|
-| `DB_URL`       | `jdbc:mariadb://127.0.0.1:3306/groupwork`     | 应用        | compose 改用 `db:3306`            |
-| `DB_NAME`      | `groupwork`                                   | 数据库镜像  | MariaDB 数据库名                  |
-| `DB_USER`      | `groupwork`                                   | 应用 / 数据库 | MariaDB 应用用户                |
-| `DB_PASSWORD`  | `groupwork_pw`                                | 应用 / 数据库 | MariaDB 应用用户密码            |
+| 变量           | 默认值                                        | 使用方        | 说明                              |
+|----------------|-----------------------------------------------|---------------|-----------------------------------|
+| `DB_URL`       | `jdbc:mariadb://127.0.0.1:3306/groupwork`     | 应用          | compose 改用 `db:3306`            |
+| `DB_NAME`      | `groupwork`                                   | 信息性        | 由 `entrypoint.sh` 导出；应用与数据库镜像均不读取 |
+| `DB_USER`      | `groupwork`                                   | 应用 / 数据库 | MariaDB 应用用户                  |
+| `DB_PASSWORD`  | `groupwork_pw`                                | 应用 / 数据库 | MariaDB 应用用户密码              |
+| `WAIT_FOR_DB`  | 未设置（不等待）                              | 容器入口      | 设为 `1` 时启动 Tomcat 前先等待 DB 端口；仅独立 `docker run` / `podman run` 需要 |
 
-`docker compose` 把数据库端口映射为宿主机 `3307`（`3307:3306`），本机数据库客户端可连 `localhost:3307`；容器之间仍通过服务名 `db:3306` 通信。仓库中的 `.env.example` 仅是变量模板，compose 不会自动读取 `.env`。
+`docker compose` 把数据库端口映射为宿主机 `3307`（`3307:3306`），本机数据库客户端可连 `localhost:3307`；容器之间仍通过服务名 `db:3306` 通信。Compose CLI 会读取 `.env` 用于 `${VAR}` 插值；本项目的 `docker-compose.yml` 没有这类引用，因此 `.env` 在此无效（`.env.example` 仅是变量模板）。
 
 ## CI
 
@@ -121,4 +150,5 @@ ghcr.io/abitorae/group-work:latest
 - 密码使用 **BCrypt** 哈希存储（`cost=10`）；旧版本遗留的明文行会在首次成功登录时自动升级为哈希，无需手动迁移。
 - 无连接池；每次登录都会新建一个 `DriverManager` 连接。
 - `web/WEB-INF/web.xml` 仅声明错误页（Servlet 通过 `@WebServlet` 注册）。
-- `home.html` 是占位欢迎页；登录后未强制会话/授权。
+- `home.html` 是读者主页占位页；登录后未强制会话/授权。
+- `target/` 不应提交或被直接对外提供（见上文说明）。
