@@ -8,14 +8,12 @@ import jakarta.servlet.http.HttpServletResponse;
 import java.io.IOException;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
-import java.sql.Connection;
-import java.sql.PreparedStatement;
 import java.sql.SQLException;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-import groupwork.db.Dao;
+import groupwork.db.UserDAO;
 
 import static net.logstash.logback.argument.StructuredArguments.kv;
 
@@ -27,6 +25,9 @@ public class RegisterServlet extends HttpServlet {
     private static final int MAX_USERNAME_LENGTH = 64;
     /** MySQL/MariaDB "Duplicate entry" error code, raised by uq_users_username. */
     private static final int ERR_DUP_ENTRY = 1062;
+
+    /** Data access for the users table; stateless, so one per servlet is fine. */
+    private final UserDAO users = new UserDAO();
 
     @Override
     protected void doPost(HttpServletRequest req, HttpServletResponse resp) throws IOException {
@@ -43,7 +44,6 @@ public class RegisterServlet extends HttpServlet {
             return;
         }
 
-        //   String username = req.getParameter("username")?.trim() ?? "";
         String username = req.getParameter("username");
         username = username == null ? "" : username.trim();
         String password = req.getParameter("password");
@@ -68,7 +68,9 @@ public class RegisterServlet extends HttpServlet {
         }
 
         try {
-            insertUser(username, password);
+            // Hashing happens here (single source of truth), so plaintext never
+            // reaches the database.
+            users.insert(username, PasswordPolicy.hash(password));
         } catch (SQLException e) {
             if (e.getErrorCode() == ERR_DUP_ENTRY) {
                 // Unique index uq_users_username rejected the insert. Checking by INSERT
@@ -89,19 +91,6 @@ public class RegisterServlet extends HttpServlet {
     @Override
     protected void doGet(HttpServletRequest req, HttpServletResponse resp) throws IOException {
         resp.sendRedirect(req.getContextPath() + "/register.html");
-    }
-
-    private void insertUser(String username, String rawPassword) throws SQLException {
-        // Hashing happens before the statement so the plaintext never reaches the DB.
-        String hash = PasswordPolicy.hash(rawPassword);
-        String sql = "INSERT INTO users (username, password) VALUES (?, ?)";
-        try (Connection conn = Dao.getConnection();
-             PreparedStatement stmt = conn.prepareStatement(sql)
-        ) {
-            stmt.setString(1, username);
-            stmt.setString(2, hash);
-            stmt.executeUpdate();
-        }
     }
 
     /**

@@ -9,17 +9,13 @@ import jakarta.servlet.http.HttpSession;
 import java.io.IOException;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
-import java.sql.Connection;
-import java.sql.PreparedStatement;
-import java.sql.ResultSet;
 import java.sql.SQLException;
-import java.sql.Timestamp;
+import java.time.Instant;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-import groupwork.db.Dao;
+import groupwork.db.UserDAO;
 
 import static net.logstash.logback.argument.StructuredArguments.kv;
 
@@ -32,6 +28,9 @@ public class LoginServlet extends HttpServlet {
     private static final int MAX_FAILED_ATTEMPTS = 5;
     /** How long a lockout lasts. */
     private static final int LOCKOUT_MINUTES = 15;
+
+    /** Data access for the users table; stateless, so one per servlet is fine. */
+    private final UserDAO users = new UserDAO();
 
     @Override
     protected void doPost(HttpServletRequest req, HttpServletResponse resp) throws IOException {
@@ -118,10 +117,11 @@ public class LoginServlet extends HttpServlet {
     }
 
     /**
-     * Validates credentials against the {@code users} table.
-     * A database outage is reported as {@code dbError} instead of being folded
-     * into "wrong password", so the page can say the service is down rather than
-     * blaming the user's credentials.
+     * Validates credentials: read the row (DAO), apply the password policy
+     * (PasswordPolicy), update the lockout counters (DAO). A database outage is
+     * reported as {@code dbError} instead of being folded into "wrong password",
+     * so the page can say the service is down rather than blaming the user's
+     * credentials.
      *<p>
      * Rows written before hashing was introduced still hold plaintext. They are
      * compared exactly and then transparently rehashed, so no manual migration
@@ -135,121 +135,78 @@ public class LoginServlet extends HttpServlet {
             return new AuthResult(false, false, null);
         }
 
-        String sql = "SELECT id, password, role, failed_attempts, locked_until "
-                + "FROM users WHERE username = ?";
-        try (Connection conn = Dao.getConnection();
-             PreparedStatement stmt = conn.prepareStatement(sql)
-        ) {
-            stmt.setString(1, username);
-            try (ResultSet rs = stmt.executeQuery()) {
-                if (!rs.next()) {
-                    log("Login Failed: unknown username=" + username);
-                    return new AuthResult(false, false, null);
-                }
-                long id = rs.getLong("id");
-                String stored = rs.getString("password");
-                String role = rs.getString("role");
-                int failedAttempts = rs.getInt("failed_attempts");
-                Timestamp lockedUntil = rs.getTimestamp("locked_until");
-
-                // Locked out: reject before checking the password. The generic
-                // bad-credentials message keeps the state indistinguishable.
-                if (lockedUntil != null && lockedUntil.getTime() > System.currentTimeMillis()) {
-                    log("Login blocked: account locked until " + lockedUntil
-                            + ", username=" + username);
-                    return new AuthResult(false, false, role, true);
-                }
-
-                boolean valid;
-                if (isBcryptHash(stored)) {
-                    valid = PasswordPolicy.check(password, stored);
-                    if (!valid) {
-                        log("Login Failed: wrong password, username=" + username);
-                    }
-                } else {
-                    // Legacy plaintext row. MessageDigest.isEqual compares bytes
-                    // exactly, so the _ci collation that made '1234Damn' equal to
-                    // '1234damn' inside SQL no longer applies.
-                    boolean match = stored != null && MessageDigest.isEqual(
-                            stored.getBytes(StandardCharsets.UTF_8),
-                            password.getBytes(StandardCharsets.UTF_8));
-                    if (!match) {
-                        log("Login Failed: wrong password (legacy plaintext), username=" + username);
-                        valid = false;
-                    } else {
-                        upgradeToBcrypt(conn, id, stored);
-                        valid = true;
-                    }
-                }
-
-                if (valid) {
-                    resetAttempts(conn, id);
-                    return new AuthResult(true, false, role);
-                }
-                recordFailure(conn, id, failedAttempts);
-                return new AuthResult(false, false, role);
-            }
+        UserDAO.UserRecord user;
+        try {
+            user = users.findByUsername(username);
         } catch (SQLException e) {
             log("Login Query Failed: username=" + username + ", " + e.getMessage(), e);
             return new AuthResult(false, true, null);
         }
+        if (user == null) {
+            log("Login Failed: unknown username=" + username);
+            return new AuthResult(false, false, null);
+        }
+
+        // Locked out: reject before checking the password. The generic
+        // bad-credentials message keeps the state indistinguishable.
+        if (user.isLocked(Instant.now())) {
+            log("Login blocked: account locked until " + user.lockedUntil()
+                    + ", username=" + username);
+            return new AuthResult(false, false, user.role(), true);
+        }
+
+        boolean valid;
+        if (PasswordPolicy.isBcryptHash(user.passwordHash())) {
+            valid = PasswordPolicy.check(password, user.passwordHash());
+            if (!valid) {
+                log("Login Failed: wrong password, username=" + username);
+            }
+        } else if (!PasswordPolicy.matchesLegacyPlaintext(password, user.passwordHash())) {
+            log("Login Failed: wrong password (legacy plaintext), username=" + username);
+            valid = false;
+        } else {
+            upgradeToBcrypt(user.id(), user.passwordHash());
+            valid = true;
+        }
+
+        if (valid) {
+            resetAttempts(user.id());
+            return new AuthResult(true, false, user.role());
+        }
+        recordFailure(user.id(), user.failedAttempts());
+        return new AuthResult(false, false, user.role());
     }
 
     /** Best-effort rehash: a failure here must not turn a valid login into an error. */
-    private void upgradeToBcrypt(Connection conn, long id, String plaintext) {
+    private void upgradeToBcrypt(long id, String plaintext) {
         String hash = PasswordPolicy.hash(plaintext);
-        String sql = "UPDATE users SET password = ? WHERE id = ? AND password = ?";
-        try (PreparedStatement stmt = conn.prepareStatement(sql)) {
-            stmt.setString(1, hash);
-            stmt.setLong(2, id);
-            // Optimistic guard: only replace the row if it still holds the plaintext
-            // we just validated (protects against a concurrent upgrade).
-            stmt.setString(3, plaintext);
-            stmt.executeUpdate();
+        try {
+            users.upgradePassword(id, plaintext, hash);
         } catch (SQLException e) {
             log("Password rehash failed: id=" + id + ", " + e.getMessage(), e);
         }
     }
 
     /**
-     * Increments the failure counter and, once it reaches the threshold, sets a
-     * lockout window using the database clock. Fully parameterized: the scheme,
-     * table and column names are constants; every value is bound.
-     * A failure to record is logged, never surfaced, so it cannot be used as an
-     * oracle to distinguish real usernames.
+     * Records a failed attempt and, once the threshold is reached, the lockout
+     * window. A failure to record is logged, never surfaced, so it cannot be
+     * used as an oracle to distinguish real usernames.
      */
-    private void recordFailure(Connection conn, long id, int currentAttempts) {
-        int newCount = currentAttempts + 1;
-        String sql = "UPDATE users SET failed_attempts = ?, "
-                + "locked_until = IF(? >= ?, DATE_ADD(NOW(), INTERVAL ? MINUTE), locked_until) "
-                + "WHERE id = ?";
-        try (PreparedStatement stmt = conn.prepareStatement(sql)) {
-            stmt.setInt(1, newCount);
-            stmt.setInt(2, newCount);
-            stmt.setInt(3, MAX_FAILED_ATTEMPTS);
-            stmt.setInt(4, LOCKOUT_MINUTES);
-            stmt.setLong(5, id);
-            stmt.executeUpdate();
+    private void recordFailure(long id, int currentAttempts) {
+        try {
+            users.recordLoginFailure(id, currentAttempts, MAX_FAILED_ATTEMPTS, LOCKOUT_MINUTES);
         } catch (SQLException e) {
-            log("Failed to record login failure: id=" + id + ", " + e.getMessage(), e);
+            log("Failed to record login failure: id=" + id + ", " + e.getMessage());
         }
     }
 
     /** Clears the counter and any lockout after a successful login. */
-    private void resetAttempts(Connection conn, long id) {
-        String sql = "UPDATE users SET failed_attempts = 0, locked_until = NULL WHERE id = ?";
-        try (PreparedStatement stmt = conn.prepareStatement(sql)) {
-            stmt.setLong(1, id);
-            stmt.executeUpdate();
+    private void resetAttempts(long id) {
+        try {
+            users.resetLoginAttempts(id);
         } catch (SQLException e) {
-            log("Failed to reset login attempts: id=" + id + ", " + e.getMessage(), e);
+            log("Failed to reset login attempts: id=" + id + ", " + e.getMessage());
         }
-    }
-
-    private static boolean isBcryptHash(String stored) {
-        return stored != null && stored.length() == 60
-                && (stored.startsWith("$2a$") || stored.startsWith("$2b$")
-                    || stored.startsWith("$2y$"));
     }
 
     @Override

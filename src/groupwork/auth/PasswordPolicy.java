@@ -114,6 +114,29 @@ public final class PasswordPolicy {
     }
 
     /**
+     * Returns {@code true} if the stored value looks like a BCrypt hash
+     * (60 characters, {@code $2a$}/{@code $2b$}/{@code $2y$ prefix}). Used to
+     * tell modern rows apart from legacy plaintext rows.
+     */
+    public static boolean isBcryptHash(String stored) {
+        return stored != null && stored.length() == 60
+                && (stored.startsWith("$2a$") || stored.startsWith("$2b$")
+                    || stored.startsWith("$2y$"));
+    }
+
+    /**
+     * Constant-time comparison of a submitted password against a legacy
+     * plaintext row. {@link MessageDigest#isEqual} compares bytes exactly, so
+     * the {@code _ci} collation that made {@code 1234Damn} equal to
+     * {@code 1234damn} inside SQL no longer applies.
+     */
+    public static boolean matchesLegacyPlaintext(String password, String stored) {
+        return stored != null && MessageDigest.isEqual(
+                stored.getBytes(StandardCharsets.UTF_8),
+                password.getBytes(StandardCharsets.UTF_8));
+    }
+
+    /**
      * Transforms the password into the exact string fed to BCrypt. Short inputs
      * pass through unchanged (preserving existing hashes); long inputs become
      * the 64-character lowercase hex SHA-256 digest of their UTF-8 bytes.

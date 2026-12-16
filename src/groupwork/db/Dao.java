@@ -21,6 +21,11 @@ import javax.sql.DataSource;
  * field, so it happens once per JVM instead of once per request. There is no
  * unpooled direct-connection fallback: if the DataSource is missing the
  * container is misconfigured and that must be loud, not silently papered over.</p>
+ *
+ * <p>This class is the single connection provider. It is consumed through the
+ * shared instance ({@link #shared()}) by {@link UserDAO}, so servlets never
+ * touch JDBC or the pool directly. The JNDI lookup itself stays JVM-wide
+ * (static, double-checked, volatile) so the pool is created exactly once.</p>
  */
 public final class Dao {
     /** JNDI name of the pooled DataSource declared in web/META-INF/context.xml. */
@@ -29,8 +34,18 @@ public final class Dao {
     /** Lazily-initialized, cached DataSource (double-checked locking). */
     private static volatile DataSource dataSource;
 
-    // Utility class, not instantiable.
+    /** Single shared connection provider for the whole application. */
+    private static final Dao SHARED = new Dao();
+
+    // Not directly instantiable; use shared().
     private Dao() {}
+
+    /**
+     * Returns the single shared connection provider.
+     */
+    public static Dao shared() {
+        return SHARED;
+    }
 
     /**
      * Returns a pooled connection from the JNDI DataSource.
@@ -39,7 +54,7 @@ public final class Dao {
      * @throws IllegalStateException if the JNDI DataSource is not configured
      *         (container misconfiguration — no direct-connection fallback)
      */
-    public static Connection getConnection() throws SQLException {
+    public Connection getConnection() throws SQLException {
         return dataSource().getConnection();
     }
 
