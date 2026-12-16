@@ -56,7 +56,7 @@
                          默认 target/ROOT，绝不能指向源码树 web/，否则会把构建产物写进源码。） -->
                     <warSourceDirectory>web</warSourceDirectory>
                     <!-- 防呆：手工 javac 的产物若残留在 web/WEB-INF/classes，不进 war -->
-                    <warSourceExcludes>WEB-INF/classes/**</warSourceExcludes>
+                    <warSourceExcludes>WEB-INF/classes/**,.taste-skill/**</warSourceExcludes>
                 </configuration>
             </plugin>
         </plugins>

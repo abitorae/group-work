@@ -5,3 +5,5 @@ out/
 .idea/
 *.patch
 .env
+# Chrome/agent working-state artifacts (never commit, never ship)
+.taste-skill/

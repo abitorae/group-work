@@ -1,6 +1,8 @@
 # Campus Library — Reader Services Portal
 
 > This README is in English. 中文版本见 [README.md](README.md).
+>
+> ADRs and API reference live in [docs/](docs/).
 
 **Campus Library / 校园图书馆** — a library service portal for faculty and students
 
@@ -100,7 +102,7 @@ Then deploy `target/ROOT.war` to a local Tomcat 10 and open <http://localhost:80
 
 ```sh
 docker compose up -d --build
-curl -i -X POST -d "username=admin&password=123456" http://localhost:8080/login
+curl -i -X POST -d "username=admin&password=ChangeMe-Strong-2026!" http://localhost:8080/login
 # expect: 302 Location: /home.html?user=admin
 ```
 
@@ -110,7 +112,7 @@ Teardown:
 docker compose down        # add -v to also drop the db-data volume
 ```
 
-**Credentials** come from `docker-compose.yml` (and `Dockerfile.db`): database/user `groupwork`, password `groupwork_pw`, seeded login `admin` / `123456` (stored as a BCrypt hash in the database). The database is published on host port **3307** (`3307:3306`), so a local client can connect to `localhost:3307`. Override via the env vars in the Configuration section.
+**Credentials** come from `docker-compose.yml` (and `Dockerfile.db`): database/user `groupwork`, password `groupwork_pw`, seeded login `admin` / `ChangeMe-Strong-2026!` (stored as a BCrypt hash; **dev-only**). `docker-compose.yml` reads DB/app passwords from `.env` via `${VAR}` interpolation: run `cp .env.example .env` first (defaults work for dev); override in production and keep real secrets out of version control. The database is published on host port **3307** (`3307:3306`), so a local client can connect to `localhost:3307`.
 
 ## Run with Podman (kube play)
 
@@ -126,7 +128,7 @@ Teardown:
 podman kube down pod.yaml
 ```
 
-A Pod has no `depends_on`; `podman kube play` supports only `livenessProbe` (`startupProbe` / `readinessProbe` are silently dropped), so `pod.yaml` declares no probes and db readiness is handled app-side (`WAIT_FOR_DB` in `entrypoint.sh`). The db is reached at `127.0.0.1:3306` **inside the pod** (containers share the pod network namespace), so `pod.yaml` sets `DB_URL=jdbc:mariadb://127.0.0.1:3306/groupwork`, unlike the compose service name `db`. The Podman `db-data` volume is an `emptyDir` — ephemeral unless you switch it to a persistent volume claim. See `podman.md` for details.
+A Pod has no `depends_on`; `podman kube play` supports only `livenessProbe` (`startupProbe` / `readinessProbe` are silently dropped), so `pod.yaml` declares no probes and db readiness is handled app-side: the `app` container sets `WAIT_FOR_DB=1`, and the app image ships `netcat-openbsd` so `entrypoint.sh`'s `nc` probe actually waits for the DB port before starting Tomcat. The db is reached at `127.0.0.1:3306` **inside the pod** (containers share the pod network namespace), so `pod.yaml` sets `DB_URL=jdbc:mariadb://127.0.0.1:3306/groupwork`, unlike the compose service name `db`. The Podman `db-data` volume is an `emptyDir` — ephemeral unless you switch it to a persistent volume claim. See `podman.md` for details.
 
 ## Configuration
 
@@ -134,11 +136,11 @@ A Pod has no `depends_on`; `podman kube play` supports only `livenessProbe` (`st
 |---------------|-----------------------------------------------|--------------|------------------------------------|
 | `DB_URL`      | `jdbc:mariadb://127.0.0.1:3306/groupwork`     | App          | Compose uses `db:3306` instead     |
 | `DB_NAME`     | `groupwork`                                   | Informational | Exported by `entrypoint.sh`; read by neither the app nor the db image |
-| `DB_USER`     | `groupwork`                                   | App / Db     | MariaDB application user           |
-| `DB_PASSWORD` | `groupwork_pw`                                | App / Db     | MariaDB application user password  |
-| `WAIT_FOR_DB` | unset (no wait)                               | Entrypoint   | Set to `1` to wait for the DB port before starting Tomcat; only needed for standalone `docker run` / `podman run` |
+| `DB_USER`     | `groupwork` (compose: from `.env`)            | App / Db     | MariaDB application user; compose interpolates `${DB_USER:?}` / `${MARIADB_USER:?}` |
+| `DB_PASSWORD` | `groupwork_pw` (compose: from `.env`)         | App / Db     | MariaDB application user password; compose interpolates `${DB_PASSWORD:?}` / `${MARIADB_PASSWORD:?}` and fails if `.env` is missing |
+| `WAIT_FOR_DB` | `1` (compose / pod.yaml); unset = no wait     | Entrypoint   | Set to `1` to `nc`-wait for the DB port before starting Tomcat; standalone `docker run` / `podman run` must set it |
 
-`docker compose` maps the database to host port `3307` (`3307:3306`), so a local DB client can connect to `localhost:3307`; containers still talk to each other over the service name `db:3306`. The Compose CLI reads `.env` for `${VAR}` interpolation; this project's `docker-compose.yml` has no such references, so `.env` has no effect here (`.env.example` is only a template).
+`docker compose` maps the database to host port `3307` (`3307:3306`), so a local DB client can connect to `localhost:3307`; containers still talk to each other over the service name `db:3306`. The Compose CLI reads `.env` for `${VAR}` interpolation: `docker-compose.yml` references all DB/app passwords as `${VAR:?…}`, so run `cp .env.example .env` first; `.env.example` ships working dev defaults.
 
 ## CI
 

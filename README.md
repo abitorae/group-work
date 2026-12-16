@@ -1,6 +1,8 @@
 # 校园图书馆 / Campus Library — 读者服务门户
 
 > 本 README 默认中文；English version available in [README.en.md](README.en.md).
+>
+> 架构决策与 API 说明见 [docs/](docs/)。
 
 **校园图书馆 / Campus Library** —— 面向师生的图书馆服务门户 / A library service portal for faculty and students
 
@@ -97,7 +99,7 @@ mariadb -u root -p < db/schema.sql
 
 ```sh
 docker compose up -d --build
-curl -i -X POST -d "username=admin&password=123456" http://localhost:8080/login
+curl -i -X POST -d "username=admin&password=ChangeMe-Strong-2026!" http://localhost:8080/login
 # 预期：302 Location: /home.html?user=admin
 ```
 
@@ -107,7 +109,7 @@ curl -i -X POST -d "username=admin&password=123456" http://localhost:8080/login
 docker compose down        # 加 -v 可同时删除 db-data 数据卷
 ```
 
-**凭据**来自 `docker-compose.yml`（及 `Dockerfile.db`）：数据库/用户 `groupwork`，密码 `groupwork_pw`，种子登录账号 `admin` / `123456`（库内以 BCrypt 哈希存储）。数据库端口映射为宿主机 **3307**（`3307:3306`），本机客户端可连 `localhost:3307`。可通过下方「配置」一节的环境变量覆盖。
+**凭据**来自 `docker-compose.yml`（及 `Dockerfile.db`）：数据库/用户 `groupwork`，密码 `groupwork_pw`，种子登录账号 `admin` / `ChangeMe-Strong-2026!`（库内以 BCrypt 哈希存储，**仅开发用**）。`docker-compose.yml` 通过 `${VAR}` 从 `.env` 读取数据库/应用密码：先 `cp .env.example .env`（默认值可直接开发），生产环境请修改 `.env` 后不再回填真实密码到版本库。数据库端口映射为宿主机 **3307**（`3307:3306`），本机客户端可连 `localhost:3307`。
 
 ## 使用 Podman 运行（kube play）
 
@@ -123,7 +125,7 @@ podman kube play pod.yaml
 podman kube down pod.yaml
 ```
 
-Pod 没有 `depends_on`；`podman kube play` 仅支持 `livenessProbe`（`startupProbe` / `readinessProbe` 会被静默丢弃），因此 `pod.yaml` 不声明探针，数据库就绪由应用侧处理（`entrypoint.sh` 的 `WAIT_FOR_DB`）。数据库在 **Pod 内部** 通过 `127.0.0.1:3306` 访问（容器共享 Pod 网络命名空间），因此 `pod.yaml` 设置 `DB_URL=jdbc:mariadb://127.0.0.1:3306/groupwork`，与 compose 的服务名 `db` 不同。Podman 的 `db-data` 卷是 `emptyDir`——除非改为持久卷声明，否则数据是临时的。详见 `podman.md`。
+Pod 没有 `depends_on`；`podman kube play` 仅支持 `livenessProbe`（`startupProbe` / `readinessProbe` 会被静默丢弃），因此 `pod.yaml` 不声明探针，数据库就绪由应用侧处理：`app` 容器设置 `WAIT_FOR_DB=1`，且应用镜像安装了 `netcat-openbsd`，`entrypoint.sh` 的 `nc` 探测会在启动 Tomcat 前真正等待 DB 端口。数据库在 **Pod 内部** 通过 `127.0.0.1:3306` 访问（容器共享 Pod 网络命名空间），因此 `pod.yaml` 设置 `DB_URL=jdbc:mariadb://127.0.0.1:3306/groupwork`，与 compose 的服务名 `db` 不同。Podman 的 `db-data` 卷是 `emptyDir`——除非改为持久卷声明，否则数据是临时的。详见 `podman.md`。
 
 ## 配置
 
@@ -131,11 +133,11 @@ Pod 没有 `depends_on`；`podman kube play` 仅支持 `livenessProbe`（`startu
 |----------------|-----------------------------------------------|---------------|-----------------------------------|
 | `DB_URL`       | `jdbc:mariadb://127.0.0.1:3306/groupwork`     | 应用          | compose 改用 `db:3306`            |
 | `DB_NAME`      | `groupwork`                                   | 信息性        | 由 `entrypoint.sh` 导出；应用与数据库镜像均不读取 |
-| `DB_USER`      | `groupwork`                                   | 应用 / 数据库 | MariaDB 应用用户                  |
-| `DB_PASSWORD`  | `groupwork_pw`                                | 应用 / 数据库 | MariaDB 应用用户密码              |
-| `WAIT_FOR_DB`  | 未设置（不等待）                              | 容器入口      | 设为 `1` 时启动 Tomcat 前先等待 DB 端口；仅独立 `docker run` / `podman run` 需要 |
+| `DB_USER`      | `groupwork`（compose 中来自 `.env`）          | 应用 / 数据库 | MariaDB 应用用户；compose 用 `${DB_USER:?}` / `${MARIADB_USER:?}` 插值 |
+| `DB_PASSWORD`  | `groupwork_pw`（compose 中来自 `.env`）       | 应用 / 数据库 | MariaDB 应用用户密码；compose 用 `${DB_PASSWORD:?}` / `${MARIADB_PASSWORD:?}` 插值，未设置 `.env` 会报错 |
+| `WAIT_FOR_DB`  | `1`（compose / pod.yaml），未设置时为不等待   | 容器入口      | 设为 `1` 时启动 Tomcat 前先用 `nc` 等待 DB 端口；独立 `docker run` / `podman run` 需自行设置 |
 
-`docker compose` 把数据库端口映射为宿主机 `3307`（`3307:3306`），本机数据库客户端可连 `localhost:3307`；容器之间仍通过服务名 `db:3306` 通信。Compose CLI 会读取 `.env` 用于 `${VAR}` 插值；本项目的 `docker-compose.yml` 没有这类引用，因此 `.env` 在此无效（`.env.example` 仅是变量模板）。
+`docker compose` 把数据库端口映射为宿主机 `3307`（`3307:3306`），本机数据库客户端可连 `localhost:3307`；容器之间仍通过服务名 `db:3306` 通信。Compose CLI 会读取 `.env` 用于 `${VAR}` 插值：`docker-compose.yml` 的数据库/应用密码均为 `${VAR:?…}` 引用，因此请先 `cp .env.example .env`；`.env.example` 自带可用的开发默认值。
 
 ## CI
 

@@ -5,4 +5,7 @@
 target
 out
 web/WEB-INF/classes
+# Chrome/agent working-state artifacts inside the WAR source root
+.taste-skill
+web/.taste-skill
 *.patch

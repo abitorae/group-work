@@ -48,9 +48,12 @@ ENV CATALINA_BASE=/etc/tomcat10
 
 # Install Java (headless JRE) and Tomcat. MariaDB is NOT installed here:
 # the app connects to an external database via DB_URL.
+# netcat-openbsd provides `nc` so entrypoint.sh's WAIT_FOR_DB probe actually
+# runs (the image's default shell is dash, which has no /dev/tcp).
 RUN apt-get update && apt-get install -y --no-install-recommends \
     openjdk-21-jre-headless \
     tomcat10 \
+    netcat-openbsd \
     && rm -rf /var/lib/apt/lists/*
 
 # Runtime dirs for Tomcat temp
@@ -72,6 +75,19 @@ RUN sed -i 's/\r$//' /entrypoint.sh && chmod +x /entrypoint.sh
 # 部署 Maven 打出的 ROOT 应用（含 Servlet class 与依赖 jar）
 RUN rm -rf /etc/tomcat10/webapps/ROOT
 COPY --from=build /build/target/ROOT /etc/tomcat10/webapps/ROOT
+
+# Run as the non-root `tomcat` user created by the tomcat10 package. Tomcat
+# needs write access to its runtime dirs (logs/temp/work/webapps) and to the
+# unpacked ROOT app; chown them here (after the COPY above) so the app does not
+# run as root. /usr/share/tomcat10 (catalina.sh) stays world-readable.
+RUN chown -R tomcat:tomcat \
+        /etc/tomcat10/logs \
+        /etc/tomcat10/temp \
+        /etc/tomcat10/work \
+        /etc/tomcat10/webapps \
+        /usr/share/tomcat10/temp
+
+USER tomcat
 
 EXPOSE 8080
 

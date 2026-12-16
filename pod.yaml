@@ -27,8 +27,9 @@
 #
 # NOTE on probes: podman kube play only supports livenessProbe; startupProbe and
 # readinessProbe are unsupported and silently dropped (see containers/podman
-# kubernetes_support.md). DB readiness is handled app-side (WAIT_FOR_DB in
-# entrypoint.sh), so no probes are declared here.
+# kubernetes_support.md). DB readiness is handled app-side: the app container
+# below sets WAIT_FOR_DB=1, and the app image installs netcat-openbsd so
+# entrypoint.sh's `nc` probe actually runs before Tomcat starts.
 apiVersion: v1
 kind: Pod
 metadata:
@@ -38,9 +39,10 @@ metadata:
 spec:
   # A Kubernetes Pod has no `depends_on`. podman kube play only supports
   # livenessProbe (startupProbe/readinessProbe are silently dropped), so no
-  # probes are declared here; DB readiness is handled app-side by WAIT_FOR_DB
-  # in entrypoint.sh. (An init container pinging 127.0.0.1:3306 would deadlock:
-  # the db container it waits for cannot start until the init container exits.)
+  # probes are declared here; DB readiness is handled app-side: the app container
+  # sets WAIT_FOR_DB=1 and the app image ships netcat-openbsd for the probe.
+  # (An init container pinging 127.0.0.1:3306 would deadlock: the db container it
+  # waits for cannot start until the init container exits.)
   containers:
     # db container — MariaDB 11, built from Dockerfile.db (seeds db/schema.sql).
     - name: db
@@ -50,6 +52,8 @@ spec:
           value: groupwork
         - name: MARIADB_USER
           value: groupwork
+        # Dev-only defaults. Override these in production (e.g. via a podman
+        # secret or an env file) — do not ship the dev passwords as-is.
         - name: MARIADB_PASSWORD
           value: groupwork_pw
         - name: MARIADB_ROOT_PASSWORD
@@ -73,8 +77,13 @@ spec:
           value: groupwork
         - name: DB_USER
           value: groupwork
+        # Dev-only default; override in production (podman secret / env file).
         - name: DB_PASSWORD
           value: groupwork_pw
+        # Wait for the DB port before starting Tomcat. podman kube play drops
+        # startup/readiness probes, so this is what actually gates startup here.
+        - name: WAIT_FOR_DB
+          value: "1"
       ports:
         - name: http
           containerPort: 8080

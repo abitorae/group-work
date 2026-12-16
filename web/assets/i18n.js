@@ -261,6 +261,10 @@
         for (var i = 0; i < btns.length; i++) {
             var on = btns[i].getAttribute('data-lang-toggle') === current;
             btns[i].setAttribute('aria-pressed', on ? 'true' : 'false');
+            // Two separate language buttons: also mark the active one as current
+            // for assistive tech (kept alongside aria-pressed, which still flips).
+            if (on) { btns[i].setAttribute('aria-current', 'true'); }
+            else { btns[i].removeAttribute('aria-current'); }
         }
     }
 

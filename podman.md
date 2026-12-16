@@ -22,7 +22,7 @@ podman build -f Dockerfile.db -t groupwork-db:latest .
 podman kube play pod.yaml
 ```
 
-Pod 名为 `groupwork`。Pod 没有 `depends_on`，且 `podman kube play` 仅支持 `livenessProbe`——`startupProbe` / `readinessProbe` 不受支持，会被静默丢弃（见 containers/podman 的 `kubernetes_support.md`）；因此 `pod.yaml` 不给 `db` 声明任何探针，原先列出的 `startupProbe` / `readinessProbe` 已移除。数据库就绪改由应用侧处理：`entrypoint.sh` 通过 `WAIT_FOR_DB=1` 在启动 Tomcat 前先等待 DB 端口；`app` 容器通过镜像内置的 `/entrypoint.sh` 启动，并以 `DB_URL=jdbc:mariadb://127.0.0.1:3306/groupwork` 连接同 Pod 内的数据库。
+Pod 名为 `groupwork`。Pod 没有 `depends_on`，且 `podman kube play` 仅支持 `livenessProbe`——`startupProbe` / `readinessProbe` 不受支持，会被静默丢弃（见 containers/podman 的 `kubernetes_support.md`）；因此 `pod.yaml` 不给 `db` 声明任何探针。数据库就绪改由应用侧处理：`pod.yaml` 在 `app` 容器显式设置 `WAIT_FOR_DB=1`，且应用镜像安装了 `netcat-openbsd`（提供 `nc`），因此 `entrypoint.sh` 会在启动 Tomcat 前真正轮询 DB 端口（`nc -z -w1 host port`）。`app` 容器通过镜像内置的 `/entrypoint.sh` 启动，并以 `DB_URL=jdbc:mariadb://127.0.0.1:3306/groupwork` 连接同 Pod 内的数据库。
 
 ## 3. 验证
 
@@ -30,8 +30,8 @@ Pod 名为 `groupwork`。Pod 没有 `depends_on`，且 `podman kube play` 仅支
 # 应用首页
 curl -i http://localhost:8080/
 
-# 登录（种子账号 admin / 123456）
-curl -i -X POST -d "username=admin&password=123456" http://localhost:8080/login
+# 登录（种子账号 admin / ChangeMe-Strong-2026!，仅开发用）
+curl -i -X POST -d "username=admin&password=ChangeMe-Strong-2026!" http://localhost:8080/login
 # 预期：302 Location: /home.html?user=admin
 
 # 查看 Pod / 容器状态
@@ -40,6 +40,8 @@ podman ps --pod
 ```
 
 数据库只在 **Pod 内部** 通过 `127.0.0.1:3306` 访问（容器共享 Pod 网络命名空间），因此 `pod.yaml` 设置 `DB_URL=jdbc:mariadb://127.0.0.1:3306/groupwork`，与 compose 的服务名 `db:3306` 不同。Pod 未把 3306 映射到宿主机；如需用本机客户端连库，可自行给 `db` 容器加 `hostPort` 或用 `podman port`。
+
+> **凭据（仅开发）**：`pod.yaml` 中的 `MARIADB_PASSWORD` / `DB_PASSWORD` 等目前是明文开发默认值（`groupwork_pw` / `root_pw`）。Kubernetes Pod 规范不支持 compose 的 `${VAR}` 插值，生产环境请改为 `podman secret`（或挂载 env 文件）注入，并替换种子账号 `admin` / `ChangeMe-Strong-2026!`。compose 侧已通过 `.env` 插值支持覆盖。
 
 ## 4. 停止与清理
 
@@ -57,6 +59,6 @@ podman pod rm groupwork
 | 项目        | docker-compose.yml                       | pod.yaml                                   |
 |-------------|------------------------------------------|--------------------------------------------|
 | DB 地址     | `db:3306`（compose 网络服务名）          | `127.0.0.1:3306`（共享 Pod 网络）           |
-| 启动顺序    | `depends_on: db` + `condition: healthy`  | 不声明探针；DB 就绪由应用侧 `WAIT_FOR_DB=1` 处理 |
+| 启动顺序    | `depends_on: db` + `condition: healthy`  | 不声明探针；`app` 容器设 `WAIT_FOR_DB=1`，镜像含 `netcat-openbsd`，`entrypoint.sh` 用 `nc` 等待 DB 端口 |
 | DB 宿主端口 | `3307:3306`（本机工具可连 `localhost:3307`） | 不映射（仅 Pod 内 3306）                     |
 | 数据卷      | 命名卷 `db-data`                          | `emptyDir`（临时）                           |

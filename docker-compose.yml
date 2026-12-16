@@ -18,9 +18,9 @@ services:
     image: groupwork-db:latest
     environment:
       MARIADB_DATABASE: groupwork
-      MARIADB_USER: groupwork
-      MARIADB_PASSWORD: groupwork_pw
-      MARIADB_ROOT_PASSWORD: root_pw
+      MARIADB_USER: ${MARIADB_USER:?MARIADB_USER must be set}
+      MARIADB_PASSWORD: ${MARIADB_PASSWORD:?MARIADB_PASSWORD must be set}
+      MARIADB_ROOT_PASSWORD: ${MARIADB_ROOT_PASSWORD:?MARIADB_ROOT_PASSWORD must be set}
     ports:
       - "3307:3306"
     volumes:
@@ -51,8 +51,11 @@ services:
       # Matches the db service above: host `db`, port 3306 inside the network.
       DB_URL: jdbc:mariadb://db:3306/groupwork
       DB_NAME: groupwork
-      DB_USER: groupwork
-      DB_PASSWORD: groupwork_pw
+      DB_USER: ${DB_USER:?DB_USER must be set}
+      DB_PASSWORD: ${DB_PASSWORD:?DB_PASSWORD must be set}
+      # Wait for DB before Tomcat even though depends_on/healthcheck already
+      # gates startup; keeps standalone identically configured.
+      WAIT_FOR_DB: "1"
     restart: unless-stopped
 
 volumes:
