@@ -181,7 +181,7 @@ podman kube play pod.yaml
 podman kube down pod.yaml
 ```
 
-Pod 没有 `depends_on`；`podman kube play` 仅支持 `livenessProbe`（`startupProbe` / `readinessProbe` 会被静默丢弃），因此 `pod.yaml` 不声明探针，数据库就绪由应用侧处理：`app` 容器设置 `WAIT_FOR_DB=1`，且应用镜像安装了 `netcat-openbsd`，`entrypoint.sh` 的 `nc` 探测会在启动 Tomcat 前真正等待 DB 端口。数据库在 **Pod 内部** 通过 `127.0.0.1:3306` 访问（容器共享 Pod 网络命名空间），因此 `pod.yaml` 设置 `DB_URL=jdbc:mariadb://127.0.0.1:3306/groupwork`，与 compose 的服务名 `db` 不同。Podman 的 `db-data` 卷是持久 `hostPath`（宿主机目录默认 `/var/lib/groupwork/db-data`，`DirectoryOrCreate`），Pod 停止或 `podman kube down` 后数据仍保留。详见 `podman.md`。
+Pod 没有 `depends_on`；`podman kube play` 仅支持 `livenessProbe`（`startupProbe` / `readinessProbe` 会被静默丢弃），因此 `pod.yaml` 不声明探针，数据库就绪由应用侧处理：`app` 容器设置 `WAIT_FOR_DB=1`，且应用镜像安装了 `netcat-openbsd`，`entrypoint.sh` 的 `nc` 探测会在启动 Tomcat 前真正等待 DB 端口。数据库在 **Pod 内部** 通过 `127.0.0.1:3306` 访问（容器共享 Pod 网络命名空间），因此 `pod.yaml` 设置 `DB_URL=jdbc:mariadb://127.0.0.1:3306/groupwork`，与 compose 的服务名 `db` 不同。Podman 的 `db-data` 卷使用 `persistentVolumeClaim`（`claimName: groupwork-db-data`）：`podman kube play` 会把它落成 Podman 管理的命名卷，rootless 用户无需 sudo、无需预建目录或改路径，开箱即用；数据在 Pod 停止或 `podman kube down` 后仍保留，只有 `podman volume rm groupwork-db-data` 才会清除（`podman volume ls` 可查看）。生产/真实 k8s 可改用 `hostPath`（如 root 属主 `/var/lib/groupwork/db-data`，需 sudo）或真实 PV/PVC，详见 `podman.md`。
 
 ## 配置
 

@@ -25,6 +25,15 @@
 # NOTE on the app entrypoint: groupwork-app:latest (Dockerfile) already sets
 # ENTRYPOINT ["/entrypoint.sh"], so the app container needs no command/args.
 #
+# NOTE on the db-data volume: it is a persistentVolumeClaim with claimName
+# groupwork-db-data. `podman kube play` backs a PVC with a Podman-managed named
+# volume (no host path to pre-create, no sudo, rootless-safe), and that volume
+# persists across pod stop/restart and `podman kube down`. The data lives in the
+# user's rootless container storage; check `podman volume ls` after `kube play`.
+# For real Kubernetes / production where a real PV/PVC or host directory exists,
+# replace the volume below with a hostPath (see the commented-out alternative
+# there and podman.md); pre-create and chown that dir or use sudo for /var/lib.
+#
 # NOTE on probes: podman kube play only supports livenessProbe; startupProbe and
 # readinessProbe are unsupported and silently dropped (see containers/podman
 # kubernetes_support.md). DB readiness is handled app-side: the app container
@@ -98,18 +107,31 @@ spec:
           containerPort: 8080
           hostPort: 8080
   volumes:
-    # db-data: MariaDB data directory (/var/lib/mysql). Backed by a hostPath so
-    # the database survives pod stop, container restart, and `podman kube down`
-    # teardown — an emptyDir would be wiped on all of those.
+    # db-data: MariaDB data directory (/var/lib/mysql). A persistentVolumeClaim
+    # is backed by `podman kube play` with a Podman-managed named volume named
+    # after claimName (groupwork-db-data), so it needs no pre-created host path,
+    # no sudo, and works out-of-the-box under rootless (non-root) podman.
     #
-    # The host path below is OPERATOR-CONFIGURABLE: point it at a real disk or
-    # PV-backed mount for production (e.g. /data/groupwork/mariadb). On
-    # SELinux-enabled hosts, relabel the directory (chcon -Rt container_file_t)
-    # or run podman with --security-opt label=disable. Rootless podman: use a
-    # path your user can write to. To fully reset the DB, delete this directory
-    # (schema.sql is re-seeded on the next first-init of an empty data dir).
+    # Persistence: the named volume survives pod stop, container restart, and
+    # `podman kube down pod.yaml` — an emptyDir would be wiped on all of those.
+    # Data lives in the user's rootless container storage (e.g.
+    # ~/.local/share/containers or the podman volume store; check
+    # `podman volume ls` after `kube play`). Remove it only on purpose with
+    # `podman volume rm groupwork-db-data`; then the next `kube play` re-seeds
+    # db/schema.sql into the empty data dir.
+    #
+    # PRODUCTION / real-k8s alternative: where a real PersistentVolume/PVC or a
+    # host directory is available (e.g. /var/lib/groupwork/db-data pre-created
+    # and chowned, requires sudo), replace the persistentVolumeClaim below with:
+    #
+    #   - name: db-data
+    #     hostPath:
+    #       path: /var/lib/groupwork/db-data
+    #       type: DirectoryOrCreate
+    #
+    # On SELinux-enabled hosts, relabel that host dir (chcon -Rt container_file_t)
+    # or run podman with --security-opt label=disable. See podman.md.
     - name: db-data
-      hostPath:
-        path: /var/lib/groupwork/db-data
-        type: DirectoryOrCreate
+      persistentVolumeClaim:
+        claimName: groupwork-db-data
   restartPolicy: Always

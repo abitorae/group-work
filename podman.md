@@ -4,7 +4,7 @@
 
 > **保持同步**：`pod.yaml` 与 `docker-compose.yml` 描述的是同一套部署。修改其一的镜像、环境变量、端口或数据卷时，请同步修改另一份。
 
-> **数据持久化**：`pod.yaml` 的 `db-data` 卷使用 **`hostPath`**，宿主机目录默认 `/var/lib/groupwork/db-data`（**操作员可改配**，见下文“数据卷与持久化”）。Pod 停止、容器重启、`podman kube down` 拆除后，MariaDB 数据（`/var/lib/mysql`）都会保留。数据目录为空时首次启动才会执行 `db/schema.sql` 初始化。
+> **数据持久化**：`pod.yaml` 的 `db-data` 卷使用 **`persistentVolumeClaim`**（`claimName: groupwork-db-data`）。`podman kube play` 会把它落成一个 **Podman 管理的命名卷**：无需预建宿主机目录、无需 sudo、rootless（非 root）开箱即用。Pod 停止、容器重启、`podman kube down` 拆除后，MariaDB 数据（`/var/lib/mysql`）都会保留。数据目录为空时首次启动才会执行 `db/schema.sql` 初始化。生产/真实 k8s 可改用 `hostPath` 或真实 PV/PVC，见下文“数据卷与持久化”。
 
 ## 1. 准备镜像
 
@@ -83,19 +83,36 @@ podman pod rm groupwork
 
 ### 数据卷与持久化
 
-`db-data` 在 `pod.yaml` 中定义为 `hostPath` 卷（挂载到容器内 `/var/lib/mysql`），宿主机目录默认 `/var/lib/groupwork/db-data`，创建时若不存在会自动建目录（`type: DirectoryOrCreate`）。因此以下事件都 **不会** 丢失数据库数据：
+`db-data` 在 `pod.yaml` 中定义为 `persistentVolumeClaim`（`claimName: groupwork-db-data`，挂载到容器内 `/var/lib/mysql`）。这正是 `podman kube play` 支持的 PVC 写法：它会被落成一个 **Podman 管理的命名卷**（名字取自 `claimName`），存放在运行 `podman` 的用户的 rootless 容器存储中（通常是 `~/.local/share/containers/...` 或 podman 卷存储，取决于配置）。因此：
 
-- `podman pod stop groupwork` / 容器重启；
-- `podman kube down pod.yaml`（kube play 拆除 Pod）；
-- Pod 重建（`podman kube play` 再次启动）。
+- **无需任何前置操作**：不用 `mkdir`、不用 `sed`、不用 `sudo`，`podman kube play pod.yaml` 直接可用；
+- 运行 `podman volume ls` 即可看到 `groupwork-db-data`（`podman volume inspect groupwork-db-data` 查看实际存储位置）；
+- 该卷在 `podman pod stop groupwork` / 容器重启、`podman kube down pod.yaml`、以及 Pod 重建（再次 `kube play`）后都 **保留**，MariaDB 数据不会丢失；
+- 只有显式删除卷才会清空数据：`podman volume rm groupwork-db-data`。
 
-`/var/lib/groupwork/db-data` 是 **操作员可改配** 的：生产环境请指向一块真实磁盘或 PV 挂载点（例如 `/data/groupwork/mariadb`），并确保：
+**生产 / 真实 Kubernetes 的替代方案**（当存在真实 PersistentVolume/PVC，或需要把数据放到指定宿主机目录时）：把 `pod.yaml` 的 `db-data` 卷改为 `hostPath`，或在 real k8s 中使用真正的 PV/PVC。生产 hostPath 可用 root 属主路径 `/var/lib/groupwork/db-data`（**需要 sudo**：先创建目录并把属主交给运行 podman 的用户），或改用你自己拥有、且已预建并可写的目录。例如：
 
-- `db` 容器内的 `mysql` 用户可写该目录（镜像的 `docker-entrypoint.sh` 会在首次初始化时调整属主；rootless podman 下请使用当前用户可写的绝对路径）；
-- SELinux 启用的宿主机需重打标签：`chcon -Rt container_file_t /var/lib/groupwork/db-data`，或用 `podman kube play --security-opt label=disable`（仅在能接受该 SELinux 风险时）；
-- 该目录纳入备份/快照策略（hostPath 不做任何复制或故障转移）。
+```sh
+# 生产 hostPath 替代方案（需要 sudo；默认 rootless 流程不需要这一步）
+sudo mkdir -p /var/lib/groupwork/db-data
+sudo chown "$(id -un)":"$(id -gn)" /var/lib/groupwork/db-data
 
-**彻底重置数据库**：先 `podman kube down pod.yaml`，再删除 `/var/lib/groupwork/db-data` 目录；下次 `podman kube play` 时数据目录为空，`db/schema.sql` 会被重新种入（schema 不预置登录账号，重置后需重新通过 `/register` 创建首个账号）。只删除 Pod 或容器 **不会** 清空该目录。
+# 然后把 pod.yaml 的 db-data 卷改成：
+#   - name: db-data
+#     hostPath:
+#       path: /var/lib/groupwork/db-data
+#       type: DirectoryOrCreate
+podman kube play pod.yaml
+```
+
+使用 hostPath 时还需注意：`type: DirectoryOrCreate` 只在 `podman kube play` 时以运行 `podman` 的用户身份尝试创建路径，若父目录不可写则失败；SELinux 启用的宿主机需对该目录重打标签（`chcon -Rt container_file_t /var/lib/groupwork/db-data`，或 `podman kube play --security-opt label=disable`，仅在能接受该 SELinux 风险时）；并应把该目录纳入备份/快照策略。**这些 hostPath 注意事项不适用于默认的 PVC/命名卷流程。**
+
+**彻底重置数据库**：
+
+- 默认（PVC/命名卷）：先 `podman kube down pod.yaml`，再 `podman volume rm groupwork-db-data`；下次 `podman kube play` 时数据目录为空，`db/schema.sql` 会被重新种入。
+- 生产（hostPath 替代方案）：删除你实际使用的宿主机数据目录（例如 `/var/lib/groupwork/db-data`）。
+
+两者在重置后都不预置登录账号，需重新通过 `/register` 创建首个账号。只删除 Pod 或容器 **不会** 清空数据。
 
 ## 与 docker-compose 的差异速查
 
@@ -104,4 +121,4 @@ podman pod rm groupwork
 | DB 地址     | `db:3306`（compose 网络服务名）          | `127.0.0.1:3306`（共享 Pod 网络）           |
 | 启动顺序    | `depends_on: db` + `condition: healthy`  | 不声明探针；`app` 容器设 `WAIT_FOR_DB=1`，镜像含 `netcat-openbsd`，`entrypoint.sh` 用 `nc` 等待 DB 端口 |
 | DB 宿主端口 | `3307:3306`（本机工具可连 `localhost:3307`） | 不映射（仅 Pod 内 3306）                     |
-| 数据卷      | 命名卷 `db-data`                          | `hostPath` `/var/lib/groupwork/db-data`（持久，操作员可改配） |
+| 数据卷      | 命名卷 `db-data`（compose 管理，rootless 安全） | PVC `groupwork-db-data`（`podman kube play` 落成 Podman 命名卷，rootless 免 sudo 开箱即用；持久；生产可改 `hostPath` 或真实 PV/PVC） |
