@@ -13,7 +13,7 @@ paper + library-green theme, serif display type, and a catalogue-card brand mark
 ## Features
 
 - Login form (`web/index.html`) + login servlet (`/login`) validating against MariaDB
-- Registration form (`web/register.html`) + servlet (`/register`) with server-side password policy (>=8 chars, upper/lower/digit, <=72 UTF-8 bytes) and BCrypt hashing
+- Registration form (`web/register.html`) + servlet (`/register`) with a server-side NIST 800-63B-aligned password policy (>=8 chars, rejects common breached passwords, no composition rules, no 72-byte cap) and BCrypt hashing (long passwords are SHA-256 pre-hashed)
 - Reader home page (`web/home.html`) reached after a successful login
 - Shared error page (`web/error.html`, mapped in `web/WEB-INF/web.xml` for 404 / 500 / uncaught exceptions)
 - Maven WAR build (`target/ROOT.war`, deployed as `/` on Tomcat 10)

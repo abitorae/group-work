@@ -47,14 +47,20 @@ insert; the plaintext never reaches the database.
 | `password`         | yes      | Must satisfy the password policy (below). |
 | `confirm_password` | yes      | Must equal `password`. |
 
-**Password policy** (server-side, mirrors the client checklist in `web/register.html`):
+**Password policy** (NIST SP 800-63B aligned, implemented once in
+`src/groupwork/auth/PasswordPolicy.java` and mirrored by the client checklist in
+`web/register.html`; the servlet hash and the login verification share the same
+transformation):
 
 1. At least **8 characters**.
-2. At most **72 UTF-8 bytes** — BCrypt only consumes the first 72 bytes, so longer
-   input is rejected rather than silently truncated. NUL bytes are rejected.
-3. At least one **uppercase** letter (`A`–`Z`).
-4. At least one **lowercase** letter (`a`–`z`).
-5. At least one **digit** (`0`–`9`). Symbols are allowed.
+2. **NUL bytes** are rejected, and **all-whitespace** passwords are rejected.
+3. Passwords on the vendored **breached-password blocklist** are rejected
+   **case-insensitively** (`breached-passwords.txt`, shipped in the WAR).
+4. There is **no composition requirement** (no uppercase/lowercase/digit rule)
+   and **no 72-byte cap**. Passwords longer than BCrypt's 72-byte input limit
+   are SHA-256 pre-hashed to a 64-character hex string before BCrypt, so every
+   byte contributes instead of being truncated. See
+   `docs/adr/0004-why-prehash-long-passwords.md`.
 
 **Success**
 
@@ -70,7 +76,8 @@ insert; the plaintext never reaches the database.
 | `dup`        | Username already taken (MariaDB duplicate-entry error 1062 on `uq_users_username`). | `reg_err_dup` — "该用户名已被注册" / "This username is already taken" |
 | `empty`      | Username or password empty. | `reg_err_empty` — "用户名和密码不能为空" / "Username and password cannot be empty" |
 | `invalid`    | Username > 64 characters. | `reg_err_invalid` — "用户名不能超过 64 个字符" / "Username cannot exceed 64 characters" |
-| `weak`       | Password fails the policy above. | `reg_err_weak` — "密码需为 8 个字符以上（UTF-8 不超过 72 字节），且包含大写字母、小写字母和数字" / "Password must be at least 8 characters (no more than 72 UTF-8 bytes) and include an uppercase letter, a lowercase letter, and a number" |
+| `weak`       | Password fails a generic policy rule (too short, NUL byte, or all whitespace). | `reg_err_weak` — "密码至少需要 8 个字符，且不能是常见弱密码" / "Password must be at least 8 characters and not be a commonly used weak password" |
+| `breached`   | Password is on the breached-password blocklist (checked case-insensitively). | `reg_err_breached` — "该密码属于常见弱密码，已被禁用，请更换一个" / "This password is on a list of commonly breached passwords and has been rejected; please choose another" |
 | `match`      | `password` ≠ `confirm_password`. | `reg_err_match` — "两次输入的密码不一致！" / "Passwords do not match!" |
 | `db`         | Database error during INSERT (non-duplicate). | `reg_err_db` — "服务暂时不可用，请稍后再试" / "Service temporarily unavailable. Please try again later." |
 

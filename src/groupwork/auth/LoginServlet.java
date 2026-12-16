@@ -16,15 +16,10 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Timestamp;
 
-import org.mindrot.jbcrypt.BCrypt;
-
 import groupwork.db.Dao;
 
 @WebServlet("/login")
 public class LoginServlet extends HttpServlet {
-    /** Cost factor for hashes created by the transparent plaintext upgrade. */
-    private static final int BCRYPT_COST = 10;
-
     /* ---- P0 #3 brute-force lockout ---------------------------------------- */
     /** Consecutive failures that trigger a lockout. */
     private static final int MAX_FAILED_ATTEMPTS = 5;
@@ -142,7 +137,7 @@ public class LoginServlet extends HttpServlet {
 
                 boolean valid;
                 if (isBcryptHash(stored)) {
-                    valid = checkBcrypt(password, stored);
+                    valid = PasswordPolicy.check(password, stored);
                     if (!valid) {
                         log("Login Failed: wrong password, username=" + username);
                     }
@@ -175,18 +170,9 @@ public class LoginServlet extends HttpServlet {
         }
     }
 
-    private static boolean checkBcrypt(String password, String hash) {
-        try {
-            return BCrypt.checkpw(password, hash);
-        } catch (IllegalArgumentException e) {
-            // Malformed hash in the column: fail closed, do not crash the request.
-            return false;
-        }
-    }
-
     /** Best-effort rehash: a failure here must not turn a valid login into an error. */
     private void upgradeToBcrypt(Connection conn, long id, String plaintext) {
-        String hash = BCrypt.hashpw(plaintext, BCrypt.gensalt(BCRYPT_COST));
+        String hash = PasswordPolicy.hash(plaintext);
         String sql = "UPDATE users SET password = ? WHERE id = ? AND password = ?";
         try (PreparedStatement stmt = conn.prepareStatement(sql)) {
             stmt.setString(1, hash);

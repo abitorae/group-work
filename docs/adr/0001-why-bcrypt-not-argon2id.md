@@ -25,8 +25,12 @@ Hash passwords with **BCrypt at cost factor 10** using `org.mindrot:jbcrypt:0.4`
 
 ## Consequences
 
-- Password length is capped at **72 UTF-8 bytes** because BCrypt ignores anything
-  beyond that; the servlet rejects longer input rather than silently truncating.
+- Password length is no longer capped at 72 bytes. Inputs longer than BCrypt's
+  72-byte limit are SHA-256 pre-hashed to a fixed hex string before BCrypt, so
+  the whole passphrase is honored instead of silently truncated. See
+  `docs/adr/0004-why-prehash-long-passwords.md` for the transformation and the
+  NIST-aligned policy (min 8 chars, no composition rules, breached-password
+  blocklist) that now lives in `src/groupwork/auth/PasswordPolicy.java`.
 - Future work may adopt Argon2id (or Bismarck) once it is available as a
   dependency we are willing to pin and ship. That would be an additive migration,
   not a blocker today.

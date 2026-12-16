@@ -42,7 +42,7 @@
                 <div class="hero-copy">
                 <p class="hero-kicker" data-i18n="register_kicker">校园图书馆 · 读者登记</p>
                 <h1 id="auth-title" class="hero-title" data-i18n="register_hero_title">成为校园图书馆的读者</h1>
-                <p class="hero-lead" data-i18n="register_hero_lead">创建读者账户，即可查询馆藏、借阅图书与办理续借。密码最长 72 字节，按 UTF-8 校验。</p>
+                <p class="hero-lead" data-i18n="register_hero_lead">创建读者账户，即可查询馆藏、借阅图书与办理续借。密码至少 8 个字符，且不能是常见弱密码。</p>
 
                 <div class="catalogue-card" aria-hidden="true">
                     <div class="catalogue-card__top">
@@ -69,8 +69,8 @@
                 </div>
 
                 <dl class="spec-row">
-                    <div><dt data-i18n="spec_pw_label">密码上限</dt><dd data-i18n="spec_pw_value">72 字节</dd></div>
-                    <div><dt data-i18n="spec_rules_label">校验规则</dt><dd data-i18n="spec_rules_value">4 条</dd></div>
+                    <div><dt data-i18n="spec_pw_label">密码长度</dt><dd data-i18n="spec_pw_value">≥ 8 字符</dd></div>
+                    <div><dt data-i18n="spec_rules_label">校验规则</dt><dd data-i18n="spec_rules_value">2 条</dd></div>
                 </dl>
                 </div>
 
@@ -89,7 +89,7 @@
                     <div class="auth-field">
                         <label for="password" data-i18n="label_password">密码</label>
                         <div class="pw">
-                            <input type="password" id="password" name="password" maxlength="72"
+                            <input type="password" id="password" name="password" maxlength="128"
                                    autocomplete="new-password" aria-describedby="password_check_list" required>
                             <button type="button" class="toggle-password" data-target="password"
                                     aria-label="显示密码" aria-pressed="false">
@@ -101,17 +101,15 @@
                             </button>
                         </div>
                         <ul id="password_check_list" class="pw-rules">
-                            <li id="length_check" data-i18n="rule_length">长度至少为8个字符，最多72字节</li>
-                            <li id="uppercase_check" data-i18n="rule_upper">包含至少一个大写字母</li>
-                            <li id="lowercase_check" data-i18n="rule_lower">包含至少一个小写字母</li>
-                            <li id="number_check" data-i18n="rule_number">包含至少一个数字</li>
+                            <li id="length_check" data-i18n="rule_length">长度至少为 8 个字符</li>
+                            <li id="common_check" data-i18n="rule_common">不能是常见弱密码</li>
                         </ul>
                     </div>
 
                     <div class="auth-field">
                         <label for="confirm_password" data-i18n="label_confirm">确认密码</label>
                         <div class="pw">
-                            <input type="password" id="confirm_password" name="confirm_password" maxlength="72"
+                            <input type="password" id="confirm_password" name="confirm_password" maxlength="128"
                                    autocomplete="new-password" required>
                             <button type="button" class="toggle-password" data-target="confirm_password"
                                     aria-label="显示密码" aria-pressed="false">
@@ -157,13 +155,23 @@
             .catch(function () { /* submit will fail closed with a neutral error */ });
     }
 
-    // 服务端按 UTF-8 字节数限制密码长度（BCrypt 只取前 72 字节）。
+    // NIST 800-63B aligned: at least 8 characters, no composition rules. The
+    // server is authoritative; this client bundle only mirrors the two visible
+    // rules (length and non-common-password).
     const MIN_PASSWORD_LENGTH = 8;
-    const MAX_PASSWORD_BYTES = 72;
 
-    function passwordByteLength(value) {
-        return new TextEncoder().encode(value).length;
-    }
+    // Client-side subset of the server blocklist, checked case-insensitively.
+    // The authoritative full list lives server-side in
+    // src/main/resources/groupwork/auth/breached-passwords.txt.
+    const COMMON_PASSWORDS = new Set([
+        '123456', 'password', '12345678', 'qwerty', '123456789', '12345', '1234',
+        '111111', '1234567', 'dragon', '123123', 'baseball', 'abc123', 'football',
+        'monkey', 'letmein', 'shadow', 'master', '666666', 'qwertyuiop', '123321',
+        '1234567890', 'michael', '654321', 'superman', '1qaz2wsx', '7777777',
+        '121212', '000000', 'qazwsx', '123qwe', 'killer', 'trustno1', 'iloveyou',
+        'password1', 'password123', 'admin', 'admin123', 'root', 'welcome',
+        'passw0rd', 'p@ssw0rd', 'abcdef', '1q2w3e4r', 'qwerty123'
+    ]);
 
     // 同时切换 invalid 样式与 aria-invalid 状态，保证屏幕阅读器能感知。
     function setInvalid(input, invalid) {
@@ -173,10 +181,8 @@
     }
 
     const rules = {
-        length_check:    v => v.length >= MIN_PASSWORD_LENGTH && passwordByteLength(v) <= MAX_PASSWORD_BYTES,
-        uppercase_check: v => /[A-Z]/.test(v),
-        lowercase_check: v => /[a-z]/.test(v),
-        number_check:    v => /\d/.test(v)
+        length_check:    v => v.length >= MIN_PASSWORD_LENGTH,
+        common_check:    v => v !== '' && !COMMON_PASSWORDS.has(v.toLowerCase())
     };
 
     function checkStrength() {
@@ -258,14 +264,15 @@
         });
     });
 
-    // 服务端错误码 -> 双语消息（?error=dup|empty|invalid|weak|match|db）
+    // 服务端错误码 -> 双语消息（?error=dup|empty|invalid|weak|breached|match|db）
     const messageKeys = {
-        dup:     'reg_err_dup',
-        empty:   'reg_err_empty',
-        invalid: 'reg_err_invalid',
-        weak:    'reg_err_weak',
-        match:   'reg_err_match',
-        db:      'reg_err_db'
+        dup:      'reg_err_dup',
+        empty:    'reg_err_empty',
+        invalid:  'reg_err_invalid',
+        weak:     'reg_err_weak',
+        breached: 'reg_err_breached',
+        match:    'reg_err_match',
+        db:       'reg_err_db'
     };
     const params = new URLSearchParams(location.search);
     const code = params.get('error');
@@ -282,7 +289,7 @@
 
             if (!focused) {
                 const focusMap = { empty: username, invalid: username, dup: username,
-                                   weak: password, match: confirmInput };
+                                   weak: password, breached: password, match: confirmInput };
                 if (focusMap[code]) { focusMap[code].focus(); }
                 focused = true;
             }

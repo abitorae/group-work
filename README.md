@@ -13,7 +13,7 @@
 ## 功能特性
 
 - 登录表单（`web/index.html`）+ 登录 Servlet（`/login`），校验 MariaDB 中的用户
-- 注册表单（`web/register.html`）+ 注册 Servlet（`/register`），服务端执行密码策略校验（≥8 字符、含大写/小写/数字、UTF-8 ≤72 字节）并以 BCrypt 哈希存储
+- 注册表单（`web/register.html`）+ 注册 Servlet（`/register`），服务端执行 NIST 800-63B 对齐的密码策略（≥8 字符、拒绝常见弱密码、无组合规则、无 72 字节上限）并以 BCrypt 哈希存储（超长密码先做 SHA-256 预哈希）
 - 登录成功后的读者主页（`web/home.html`）
 - 统一错误页（`web/error.html`，由 `web/WEB-INF/web.xml` 映射 404 / 500 / 未捕获异常）
 - Maven WAR 构建（`target/ROOT.war`，部署为 Tomcat 10 的 `/`）
