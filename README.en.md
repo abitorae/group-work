@@ -180,6 +180,32 @@ A Pod has no `depends_on`; `podman kube play` supports only `livenessProbe` (`st
 
 `docker compose` maps the database to host port `3307` (`3307:3306`), so a local DB client can connect to `localhost:3307`; containers still talk to each other over the service name `db:3306`. The Compose CLI reads `.env` for `${VAR}` interpolation: `docker-compose.yml` references all DB/app passwords as `${VAR:?…}`, so run `cp .env.example .env` first; `.env.example` ships working dev defaults.
 
+## Testing
+
+The Maven test suite (`mvn test`) covers the auth code path:
+
+- **Unit tests** (no container, always run): `PasswordPolicyTest` exercises every
+  password rule (min length, NUL/whitespace rejection, breached-blocklist
+  case-insensitivity, and the BCrypt 72-byte pre-hash boundary); `UserDAOUnitTest`
+  uses Mockito to verify the DAO SQL and the lockout math against a mocked
+  connection.
+- **Integration tests** (Testcontainers, need Docker): `UserDAOIT` runs the DAO
+  against a real MariaDB pulled by Testcontainers — insert/find round-trip,
+  duplicate-key rejection, lockout after N failures, and reset. These are
+  **container-gated**: without a Docker daemon they are skipped (via a JUnit
+  assumption), never failed. CI has Docker and runs them; a local machine may not.
+- **Servlet-level auth-flow tests** are a documented TODO (`AuthFlowServletIT`,
+  disabled) — they need reflection-injected DAOs or an embedded servlet container.
+
+Run the suite with the portable toolchain:
+
+```sh
+mvn -o clean test -DfailIfNoTests=false
+```
+
+Container-based tests require Docker (Testcontainers pulls `mariadb:11`); the
+pure unit tests do not.
+
 ## CI
 
 `.github/workflows/build.yml` builds the app image and pushes it to GHCR on every push to `main` and on a nightly cron (`0 2 * * *`):

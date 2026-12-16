@@ -1,0 +1,189 @@
+package groupwork.db;
+
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.lenient;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+import java.sql.Connection;
+import java.sql.PreparedStatement;
+import java.sql.ResultSet;
+import java.sql.SQLException;
+import java.sql.Timestamp;
+import java.time.Instant;
+
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
+import org.mockito.Mock;
+import org.mockito.junit.jupiter.MockitoExtension;
+
+/**
+ * Mockito-based unit tests for {@link UserDAO} (P2 item 17). The shared
+ * {@link Dao} instance is mocked so no JDBC driver or database is needed.
+ *
+ * <p>Verifies the exact SQL text and bound parameters of every DAO operation,
+ * the {@link UserRecord} lockout predicate, and the {@link UserDAO#recordLoginFailure}
+ * lockout math (increment current attempts; the SQL locks once the new count
+ * reaches {@code maxAttempts}).</p>
+ */
+@ExtendWith(MockitoExtension.class)
+class UserDAOUnitTest {
+
+    private static final String SQL_FIND =
+            "SELECT id, password, role, failed_attempts, locked_until "
+                    + "FROM users WHERE username = ?";
+    private static final String SQL_INSERT =
+            "INSERT INTO users (username, password) VALUES (?, ?)";
+    private static final String SQL_RESET =
+            "UPDATE users SET failed_attempts = 0, locked_until = NULL WHERE id = ?";
+    private static final String SQL_FAIL =
+            "UPDATE users SET failed_attempts = ?, "
+                    + "locked_until = IF(? >= ?, DATE_ADD(NOW(), INTERVAL ? MINUTE), locked_until) "
+                    + "WHERE id = ?";
+
+    @Mock private Dao dao;
+    @Mock private Connection connection;
+    @Mock private PreparedStatement statement;
+    @Mock private ResultSet resultSet;
+
+    private UserDAO userDAO;
+
+    @BeforeEach
+    void setUp() throws SQLException {
+        userDAO = new UserDAO(dao);
+        lenient().when(dao.getConnection()).thenReturn(connection);
+    }
+
+    /* ---- findByUsername ------------------------------------------------- */
+
+    @Test
+    void findByUsernameBindsUsernameAndMapsTheRow() throws SQLException {
+        Instant lockedUntil = Instant.parse("2026-01-01T12:00:00Z");
+        when(connection.prepareStatement(anyString())).thenReturn(statement);
+        when(statement.executeQuery()).thenReturn(resultSet);
+        when(resultSet.next()).thenReturn(true);
+        when(resultSet.getLong("id")).thenReturn(42L);
+        when(resultSet.getString("password")).thenReturn("$2a$10$hash");
+        when(resultSet.getString("role")).thenReturn("reader");
+        when(resultSet.getInt("failed_attempts")).thenReturn(3);
+        when(resultSet.getTimestamp("locked_until")).thenReturn(Timestamp.from(lockedUntil));
+
+        UserDAO.UserRecord record = userDAO.findByUsername("alice");
+
+        ArgumentCaptor<String> sql = ArgumentCaptor.forClass(String.class);
+        verify(connection).prepareStatement(sql.capture());
+        org.junit.jupiter.api.Assertions.assertEquals(SQL_FIND, sql.getValue());
+        verify(statement).setString(1, "alice");
+        verify(statement).executeQuery();
+
+        org.junit.jupiter.api.Assertions.assertEquals(42L, record.id());
+        org.junit.jupiter.api.Assertions.assertEquals("$2a$10$hash", record.passwordHash());
+        org.junit.jupiter.api.Assertions.assertEquals("reader", record.role());
+        org.junit.jupiter.api.Assertions.assertEquals(3, record.failedAttempts());
+        org.junit.jupiter.api.Assertions.assertEquals(lockedUntil, record.lockedUntil());
+    }
+
+    @Test
+    void findByUsernameReturnsNullWhenNoRow() throws SQLException {
+        when(connection.prepareStatement(anyString())).thenReturn(statement);
+        when(statement.executeQuery()).thenReturn(resultSet);
+        when(resultSet.next()).thenReturn(false);
+
+        assertNull(userDAO.findByUsername("missing"));
+
+        verify(statement).setString(1, "missing");
+    }
+
+    @Test
+    void findByUsernamePropagatesSqlException() throws SQLException {
+        when(dao.getConnection()).thenThrow(new SQLException("pool down"));
+
+        assertThrows(SQLException.class, () -> userDAO.findByUsername("alice"));
+    }
+
+    /* ---- insert --------------------------------------------------------- */
+
+    @Test
+    void insertBindsUsernameAndHash() throws SQLException {
+        when(connection.prepareStatement(anyString())).thenReturn(statement);
+
+        userDAO.insert("alice", "$2a$10$hash");
+
+        ArgumentCaptor<String> sql = ArgumentCaptor.forClass(String.class);
+        verify(connection).prepareStatement(sql.capture());
+        org.junit.jupiter.api.Assertions.assertEquals(SQL_INSERT, sql.getValue());
+        verify(statement).setString(1, "alice");
+        verify(statement).setString(2, "$2a$10$hash");
+        verify(statement).executeUpdate();
+    }
+
+    /* ---- resetLoginAttempts -------------------------------------------- */
+
+    @Test
+    void resetLoginAttemptsClearsCounterAndLock() throws SQLException {
+        when(connection.prepareStatement(anyString())).thenReturn(statement);
+
+        userDAO.resetLoginAttempts(42L);
+
+        ArgumentCaptor<String> sql = ArgumentCaptor.forClass(String.class);
+        verify(connection).prepareStatement(sql.capture());
+        org.junit.jupiter.api.Assertions.assertEquals(SQL_RESET, sql.getValue());
+        verify(statement).setLong(1, 42L);
+        verify(statement).executeUpdate();
+    }
+
+    /* ---- recordLoginFailure + lockout math ----------------------------- */
+
+    @Test
+    void recordLoginFailureIncrementsAttemptsAndPassesThresholdAndWindow() throws SQLException {
+        when(connection.prepareStatement(anyString())).thenReturn(statement);
+
+        // 4 prior failures + 1 = 5, which reaches maxAttempts 5 -> arming the lock.
+        userDAO.recordLoginFailure(42L, 4, 5, 15);
+
+        ArgumentCaptor<String> sql = ArgumentCaptor.forClass(String.class);
+        verify(connection).prepareStatement(sql.capture());
+        org.junit.jupiter.api.Assertions.assertEquals(SQL_FAIL, sql.getValue());
+        verify(statement).setInt(1, 5);   // failed_attempts = current + 1
+        verify(statement).setInt(2, 5);   // IF(new_count >= max_attempts) ...
+        verify(statement).setInt(3, 5);   // ... max_attempts
+        verify(statement).setInt(4, 15);  // ... lockout window in minutes
+        verify(statement).setLong(5, 42L);
+        verify(statement).executeUpdate();
+    }
+
+    @Test
+    void recordLoginFailureBelowThresholdStillIncrements() throws SQLException {
+        when(connection.prepareStatement(anyString())).thenReturn(statement);
+
+        userDAO.recordLoginFailure(7L, 0, 5, 15);
+
+        verify(statement).setInt(1, 1);   // current 0 -> new count 1
+        verify(statement).setInt(2, 1);   // 1 < 5 -> IF false, lock not armed
+        verify(statement).setInt(3, 5);
+        verify(statement).setInt(4, 15);
+        verify(statement).setLong(5, 7L);
+    }
+
+    /* ---- UserRecord lockout predicate ---------------------------------- */
+
+    @Test
+    void userRecordIsLockedHonoursTheWindow() {
+        Instant now = Instant.parse("2026-01-01T12:00:00Z");
+        UserDAO.UserRecord locked = new UserDAO.UserRecord(
+                1L, "hash", "reader", 5, now.plusSeconds(60));
+        UserDAO.UserRecord expired = new UserDAO.UserRecord(
+                1L, "hash", "reader", 5, now.minusSeconds(1));
+        UserDAO.UserRecord never = new UserDAO.UserRecord(
+                1L, "hash", "reader", 0, null);
+
+        assertTrue(locked.isLocked(now));
+        assertFalse(expired.isLocked(now));
+        assertFalse(never.isLocked(now));
+    }
+}

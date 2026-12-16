@@ -174,6 +174,28 @@ Pod 没有 `depends_on`；`podman kube play` 仅支持 `livenessProbe`（`startu
 
 `docker compose` 把数据库端口映射为宿主机 `3307`（`3307:3306`），本机数据库客户端可连 `localhost:3307`；容器之间仍通过服务名 `db:3306` 通信。Compose CLI 会读取 `.env` 用于 `${VAR}` 插值：`docker-compose.yml` 的数据库/应用密码均为 `${VAR:?…}` 引用，因此请先 `cp .env.example .env`；`.env.example` 自带可用的开发默认值。
 
+## 测试 / Testing
+
+Maven 测试套件（`mvn test`）覆盖认证相关代码：
+
+- **单元测试**（无需容器，始终运行）：`PasswordPolicyTest` 覆盖全部密码规则
+  （最小长度、NUL/纯空白拒绝、泄露密码名单大小写不敏感、BCrypt 72 字节预哈希边界）；
+  `UserDAOUnitTest` 使用 Mockito 校验 DAO 的 SQL 与锁定计数逻辑。
+- **集成测试**（Testcontainers，需要 Docker）：`UserDAOIT` 在 Testcontainers 拉起的
+  真实 MariaDB 上验证 DAO —— 插入/查询、重复用户名拒绝、N 次失败后锁定、计数重置。
+  该类**依赖容器**：没有 Docker 守护进程时通过 JUnit assumption 跳过（不会判为失败）。
+  CI 有 Docker 会运行；本机可能没有。
+- **Servlet 级认证流程测试**为已记录的 TODO（`AuthFlowServletIT`，已禁用）——
+  需要反射注入 DAO 或内嵌 Servlet 容器。
+
+使用便携工具链运行：
+
+```sh
+mvn -o clean test -DfailIfNoTests=false
+```
+
+基于容器的测试需要 Docker（Testcontainers 拉取 `mariadb:11`）；纯单元测试不需要。
+
 ## CI
 
 `.github/workflows/build.yml` 在每次 push 到 `main` 以及每日定时任务（`0 2 * * *`）时构建应用镜像并推送到 GHCR：
