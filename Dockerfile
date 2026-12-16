@@ -56,8 +56,10 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     netcat-openbsd \
     && rm -rf /var/lib/apt/lists/*
 
-# Runtime dirs for Tomcat temp
-RUN mkdir -p /usr/share/tomcat10/temp /etc/tomcat10/conf \
+# Runtime dirs for Tomcat temp. conf/Catalina/localhost is where entrypoint.sh
+# writes the generated ROOT.xml JNDI override (DB_JNDI_RESOURCE=1); it must be
+# writable by the non-root `tomcat` user (chown'd below).
+RUN mkdir -p /usr/share/tomcat10/temp /etc/tomcat10/conf/Catalina/localhost \
     && ln -sf ../server.xml /etc/tomcat10/conf/server.xml \
     && ln -sf ../web.xml /etc/tomcat10/conf/web.xml \
     && ln -sf ../context.xml /etc/tomcat10/conf/context.xml \
@@ -85,6 +87,7 @@ RUN chown -R tomcat:tomcat \
         /etc/tomcat10/temp \
         /etc/tomcat10/work \
         /etc/tomcat10/webapps \
+        /etc/tomcat10/conf/Catalina/localhost \
         /usr/share/tomcat10/temp
 
 USER tomcat

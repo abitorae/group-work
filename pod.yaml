@@ -80,6 +80,15 @@ spec:
         # Dev-only default; override in production (podman secret / env file).
         - name: DB_PASSWORD
           value: groupwork_pw
+        # CATALINA_BASE matches the Dockerfile ENV; entrypoint.sh writes the
+        # generated JNDI ROOT.xml override there (see DB_JNDI_RESOURCE).
+        - name: CATALINA_BASE
+          value: /etc/tomcat10
+        # pod.yaml cannot mount config the way compose can, so the app image's
+        # entrypoint.sh generates $CATALINA_BASE/conf/Catalina/localhost/ROOT.xml
+        # from DB_URL/DB_USER/DB_PASSWORD before starting Tomcat.
+        - name: DB_JNDI_RESOURCE
+          value: "1"
         # Wait for the DB port before starting Tomcat. podman kube play drops
         # startup/readiness probes, so this is what actually gates startup here.
         - name: WAIT_FOR_DB

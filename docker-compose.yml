@@ -53,6 +53,12 @@ services:
       DB_NAME: groupwork
       DB_USER: ${DB_USER:?DB_USER must be set}
       DB_PASSWORD: ${DB_PASSWORD:?DB_PASSWORD must be set}
+      # CATALINA_BASE must match the Dockerfile ENV so entrypoint.sh writes the
+      # generated ROOT.xml where Tomcat actually reads it.
+      CATALINA_BASE: /etc/tomcat10
+      # entrypoint.sh generates $CATALINA_BASE/conf/Catalina/localhost/ROOT.xml
+      # (JNDI DataSource override) from DB_URL/DB_USER/DB_PASSWORD.
+      DB_JNDI_RESOURCE: "1"
       # Wait for DB before Tomcat even though depends_on/healthcheck already
       # gates startup; keeps standalone identically configured.
       WAIT_FOR_DB: "1"

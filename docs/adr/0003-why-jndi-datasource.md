@@ -45,3 +45,21 @@ and hands out pooled connections.
   login/register and was the pre-P0 behavior; rejected for P0 #6 (pooling).
 - **Env-var substitution in `context.xml`** — not supported by Tomcat for JNDI resource
   attributes; rejected in favor of the documented `ROOT.xml` override path.
+
+## Addendum (2026-12-16): deploy-path override mechanism
+
+The `ROOT.xml` override is now generated automatically for the container deploy paths
+instead of being a manual step.
+
+- `entrypoint.sh` writes `$CATALINA_BASE/conf/Catalina/localhost/ROOT.xml` before starting
+  Tomcat when `DB_JNDI_RESOURCE=1`, deriving `url` / `username` / `password` from
+  `DB_URL` / `DB_USER` / `DB_PASSWORD` (XML-escaped, file mode `0600`). Because a
+  container-level ROOT.xml replaces the whole app context, it also redeclares the
+  `CookieProcessor sameSiteCookies="lax"` so the SameSite behavior from
+  `web/META-INF/context.xml` is preserved.
+- `docker-compose.yml` and `pod.yaml` both set `DB_JNDI_RESOURCE=1` (and an explicit
+  `CATALINA_BASE=/etc/tomcat10` matching the Dockerfile `ENV`), so compose (`db:3306`) and
+  Podman (`127.0.0.1:3306`) get the correct in-pod DB host with no manual file.
+- The Dockerfile creates and `chown`s `/etc/tomcat10/conf/Catalina/localhost` so the
+  non-root `tomcat` user can write the generated file.
+- Bare (non-container) Tomcat deploys still override manually via the same ROOT.xml path.
