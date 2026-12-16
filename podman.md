@@ -4,6 +4,8 @@
 
 > **保持同步**：`pod.yaml` 与 `docker-compose.yml` 描述的是同一套部署。修改其一的镜像、环境变量、端口或数据卷时，请同步修改另一份。
 
+> **数据持久化**：`pod.yaml` 的 `db-data` 卷使用 **`hostPath`**，宿主机目录默认 `/var/lib/groupwork/db-data`（**操作员可改配**，见下文“数据卷与持久化”）。Pod 停止、容器重启、`podman kube down` 拆除后，MariaDB 数据（`/var/lib/mysql`）都会保留。数据目录为空时首次启动才会执行 `db/schema.sql` 初始化。
+
 ## 1. 准备镜像
 
 两份镜像用与 compose 相同的 Dockerfile 构建，标签也必须一致：
@@ -60,7 +62,21 @@ podman pod stop groupwork
 podman pod rm groupwork
 ```
 
-`db-data` 卷是 `emptyDir`，随 Pod 删除而丢失；生产环境请改为持久卷声明（`persistentVolumeClaim`），否则每次重建都会重新初始化数据库。
+### 数据卷与持久化
+
+`db-data` 在 `pod.yaml` 中定义为 `hostPath` 卷（挂载到容器内 `/var/lib/mysql`），宿主机目录默认 `/var/lib/groupwork/db-data`，创建时若不存在会自动建目录（`type: DirectoryOrCreate`）。因此以下事件都 **不会** 丢失数据库数据：
+
+- `podman pod stop groupwork` / 容器重启；
+- `podman kube down pod.yaml`（kube play 拆除 Pod）；
+- Pod 重建（`podman kube play` 再次启动）。
+
+`/var/lib/groupwork/db-data` 是 **操作员可改配** 的：生产环境请指向一块真实磁盘或 PV 挂载点（例如 `/data/groupwork/mariadb`），并确保：
+
+- `db` 容器内的 `mysql` 用户可写该目录（镜像的 `docker-entrypoint.sh` 会在首次初始化时调整属主；rootless podman 下请使用当前用户可写的绝对路径）；
+- SELinux 启用的宿主机需重打标签：`chcon -Rt container_file_t /var/lib/groupwork/db-data`，或用 `podman kube play --security-opt label=disable`（仅在能接受该 SELinux 风险时）；
+- 该目录纳入备份/快照策略（hostPath 不做任何复制或故障转移）。
+
+**彻底重置数据库**：先 `podman kube down pod.yaml`，再删除 `/var/lib/groupwork/db-data` 目录；下次 `podman kube play` 时数据目录为空，`db/schema.sql` 会被重新种入（种子账号 `admin` / `ChangeMe-Strong-2026!` 也会恢复）。只删除 Pod 或容器 **不会** 清空该目录。
 
 ## 与 docker-compose 的差异速查
 
@@ -69,4 +85,4 @@ podman pod rm groupwork
 | DB 地址     | `db:3306`（compose 网络服务名）          | `127.0.0.1:3306`（共享 Pod 网络）           |
 | 启动顺序    | `depends_on: db` + `condition: healthy`  | 不声明探针；`app` 容器设 `WAIT_FOR_DB=1`，镜像含 `netcat-openbsd`，`entrypoint.sh` 用 `nc` 等待 DB 端口 |
 | DB 宿主端口 | `3307:3306`（本机工具可连 `localhost:3307`） | 不映射（仅 Pod 内 3306）                     |
-| 数据卷      | 命名卷 `db-data`                          | `emptyDir`（临时）                           |
+| 数据卷      | 命名卷 `db-data`                          | `hostPath` `/var/lib/groupwork/db-data`（持久，操作员可改配） |

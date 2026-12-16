@@ -98,9 +98,18 @@ spec:
           containerPort: 8080
           hostPort: 8080
   volumes:
-    # emptyDir is ephemeral (lost when the pod is removed). For production,
-    # replace with a persistent volume claim (persistentVolumeClaim) so the
-    # database survives pod restarts.
+    # db-data: MariaDB data directory (/var/lib/mysql). Backed by a hostPath so
+    # the database survives pod stop, container restart, and `podman kube down`
+    # teardown — an emptyDir would be wiped on all of those.
+    #
+    # The host path below is OPERATOR-CONFIGURABLE: point it at a real disk or
+    # PV-backed mount for production (e.g. /data/groupwork/mariadb). On
+    # SELinux-enabled hosts, relabel the directory (chcon -Rt container_file_t)
+    # or run podman with --security-opt label=disable. Rootless podman: use a
+    # path your user can write to. To fully reset the DB, delete this directory
+    # (schema.sql is re-seeded on the next first-init of an empty data dir).
     - name: db-data
-      emptyDir: {}
+      hostPath:
+        path: /var/lib/groupwork/db-data
+        type: DirectoryOrCreate
   restartPolicy: Always
