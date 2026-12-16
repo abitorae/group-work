@@ -1,21 +1,96 @@
-name: Build Docker Image
+# CI provider assumption: GitHub Actions (GHA).
+#
+# Builds, tests, scans and publishes the two container images that make up the
+# group-work project:
+#   - app image : Dockerfile    (Tomcat 10 + headless JRE 21, WAR as ROOT)
+#   - db image  : Dockerfile.db (MariaDB 11, seeds db/schema.sql on first init)
+#
+# Every shell step is plain POSIX `sh` (no bashisms), so these steps can be
+# lifted into another CI provider by only swapping the `uses:` action wrappers.
+#
+# Hardening added for P1 item 12:
+#   1. Registry build cache moved off the stale legacy image name to
+#      `<image>:cache` (i.e. `group-work:cache` / `group-work-db:cache`).
+#   2. The MariaDB image (Dockerfile.db) is now built in CI too, not just the app.
+#   3. `mvn test` runs before any image is built. P2-17 will add real tests; until
+#      then Surefire runs with `failIfNoTests=false`, so an empty suite passes
+#      while a compilation error still fails the job.
+#   4. Trivy scans the app image (CRITICAL/HIGH, unfixed ignored) and emits a
+#      CycloneDX SBOM that is uploaded as a build artifact.
+#   5. Every built image gets a git-SHA tag (`<image>:cache-<short-sha>`) in
+#      addition to `:latest`.
+
+name: Build, Test and Scan Docker Images
 
 on:
   push:
     branches: [ main ]
+  workflow_dispatch:
   schedule:
     - cron: '0 2 * * *'
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+  packages: write
+
+env:
+  REGISTRY: ghcr.io
+  # GHCR image names must be lowercase; normalized in the "meta" step below.
+  IMAGE_OWNER: ${{ github.repository_owner }}
 
 jobs:
   build:
     runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      packages: write
 
     steps:
       - name: Checkout code
         uses: actions/checkout@v5
+
+      # --- Unit tests (compilation gate) -------------------------------------
+      # P2-17 adds the real test sources. Until then this runs with an empty
+      # suite: Surefire's failIfNoTests=false means "0 tests" is not a failure,
+      # but a compilation error still is.
+      - name: Set up Java 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+
+      - name: Configure Maven Central mirror
+        # GitHub's shared runners get rate-limited (HTTP 429) by Maven Central.
+        # Mirroring the same official Google mirror the Dockerfile already uses
+        # keeps CI builds from cold-starting against the origin.
+        run: |
+          mkdir -p "$HOME/.m2"
+          cat > "$HOME/.m2/settings.xml" <<'SETTINGS_EOF'
+          <settings>
+            <mirrors>
+              <mirror>
+                <id>central-mirror</id>
+                <url>https://maven-central.storage-download.googleapis.com/maven2/</url>
+                <mirrorOf>central</mirrorOf>
+              </mirror>
+            </mirrors>
+          </settings>
+          SETTINGS_EOF
+
+      - name: Run unit tests
+        run: mvn -B -ntp -DfailIfNoTests=false test
+
+      # --- Image names and per-commit tags -----------------------------------
+      - name: Compute image names and SHA tag
+        id: meta
+        run: |
+          owner=$(printf '%s' "$IMAGE_OWNER" | tr '[:upper:]' '[:lower:]')
+          short_sha=$(git rev-parse --short=7 HEAD)
+          printf 'short_sha=%s\n' "$short_sha" >> "$GITHUB_OUTPUT"
+          printf 'app_image=%s/%s/group-work\n' "$REGISTRY" "$owner" >> "$GITHUB_OUTPUT"
+          printf 'db_image=%s/%s/group-work-db\n' "$REGISTRY" "$owner" >> "$GITHUB_OUTPUT"
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v4
@@ -23,21 +98,80 @@ jobs:
       - name: Log in to GHCR
         uses: docker/login-action@v4
         with:
-          registry: ghcr.io
+          registry: ${{ env.REGISTRY }}
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Build and push
+      # --- Build (loaded locally so Trivy/SBOM can read the image) -----------
+      - name: Build app image
         uses: docker/build-push-action@v7
         with:
           context: .
           file: ./Dockerfile
-          push: true
-          # Maven Central 对 GitHub runner 的出口 IP 会限流（429），CI 改走
-          # Google 的官方 Central 镜像；本地构建不传这个参数，仍用官方源。
+          platforms: linux/amd64
+          load: true
+          push: false
+          # Maven Central rate-limits shared GitHub runner egress IPs (429).
           build-args: |
             MAVEN_MIRROR_URL=https://maven-central.storage-download.googleapis.com/maven2/
           tags: |
-            ghcr.io/${{ github.repository_owner }}/group-work:latest
-          cache-from: type=registry,ref=ghcr.io/${{ github.repository_owner }}/tomcat-mariadb-login:cache
-          cache-to: type=registry,ref=ghcr.io/${{ github.repository_owner }}/tomcat-mariadb-login:cache,mode=max
+            ${{ steps.meta.outputs.app_image }}:latest
+            ${{ steps.meta.outputs.app_image }}:cache-${{ steps.meta.outputs.short_sha }}
+          cache-from: type=registry,ref=${{ steps.meta.outputs.app_image }}:cache
+          cache-to: type=registry,ref=${{ steps.meta.outputs.app_image }}:cache,mode=max
+
+      - name: Build database image
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: ./Dockerfile.db
+          platforms: linux/amd64
+          load: true
+          push: false
+          tags: |
+            ${{ steps.meta.outputs.db_image }}:latest
+            ${{ steps.meta.outputs.db_image }}:cache-${{ steps.meta.outputs.short_sha }}
+          cache-from: type=registry,ref=${{ steps.meta.outputs.db_image }}:cache
+          cache-to: type=registry,ref=${{ steps.meta.outputs.db_image }}:cache,mode=max
+
+      # --- Vulnerability scan + SBOM -----------------------------------------
+      # Gate only on fixable CRITICAL/HIGH findings; ignore-unfixed keeps base
+      # image CVEs without an available fix from blocking the pipeline. If this
+      # proves noisy, narrow `severity` before contacting the maintainers.
+      - name: Scan app image with Trivy
+        uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          scan-type: image
+          image-ref: ${{ steps.meta.outputs.app_image }}:cache-${{ steps.meta.outputs.short_sha }}
+          format: table
+          severity: CRITICAL,HIGH
+          ignore-unfixed: 'true'
+          exit-code: '1'
+
+      - name: Generate CycloneDX SBOM for app image
+        uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          scan-type: image
+          image-ref: ${{ steps.meta.outputs.app_image }}:cache-${{ steps.meta.outputs.short_sha }}
+          format: cyclonedx
+          output: group-work-app-sbom.cdx.json
+          exit-code: '0'
+
+      - name: Upload SBOM artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: group-work-app-sbom
+          path: group-work-app-sbom.cdx.json
+          if-no-files-found: error
+
+      # --- Publish -----------------------------------------------------------
+      - name: Push images to GHCR
+        env:
+          SHORT_SHA: ${{ steps.meta.outputs.short_sha }}
+          APP_IMAGE: ${{ steps.meta.outputs.app_image }}
+          DB_IMAGE: ${{ steps.meta.outputs.db_image }}
+        run: |
+          for tag in latest "cache-${SHORT_SHA}"; do
+            docker push "${APP_IMAGE}:${tag}"
+            docker push "${DB_IMAGE}:${tag}"
+          done
