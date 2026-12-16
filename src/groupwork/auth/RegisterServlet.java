@@ -34,6 +34,14 @@ public class RegisterServlet extends HttpServlet {
         // Must be set before the first getParameter call, or non-ASCII input is garbled.
         req.setCharacterEncoding("UTF-8");
 
+        // P0 #2: synchronizer-token check before doing any work. A missing or
+        // mismatched token is rejected with the neutral "service unavailable"
+        // message (no new i18n key) so the failure mode is not an oracle.
+        if (!Csrf.isValid(req)) {
+            resp.sendRedirect(req.getContextPath() + "/register.html?error=db");
+            return;
+        }
+
         //   String username = req.getParameter("username")?.trim() ?? "";
         String username = req.getParameter("username");
         username = username == null ? "" : username.trim();

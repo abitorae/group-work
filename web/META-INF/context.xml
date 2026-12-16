@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Per-application Tomcat context descriptor (P0 #2).
+  Ships inside the WAR at META-INF/context.xml, so it needs no Dockerfile change.
+  Tomcat exposes SameSite through the CookieProcessor (SessionCookieConfig in
+  web.xml has no SameSite attribute). Lax keeps JSESSIONID on our own top-level
+  navigations and same-site POSTs, while blocking it on cross-site POSTs.
+-->
+<Context>
+    <CookieProcessor sameSiteCookies="lax"/>
+</Context>

@@ -79,6 +79,7 @@
                 <h2 class="auth-title" data-i18n="register_title">创建账户</h2>
 
                 <form id="register_form" action="/register" method="post">
+                    <input type="hidden" name="csrf" value="">
                     <div class="auth-field">
                         <label for="username" data-i18n="label_username">用户名</label>
                         <input type="text" id="username" name="username" maxlength="64"
@@ -146,6 +147,15 @@
     const confirmInput = document.getElementById('confirm_password');
     const mismatch = document.getElementById('password_mismatch_notification');
     const submitBtn = form.querySelector('button[type="submit"]');
+
+    // P0 #2: static page, so fetch the session-bound CSRF token into the hidden field.
+    const csrfInput = form.querySelector('input[name="csrf"]');
+    if (csrfInput) {
+        fetch('/csrf', { credentials: 'same-origin' })
+            .then(function (r) { return r.text(); })
+            .then(function (token) { csrfInput.value = token; })
+            .catch(function () { /* submit will fail closed with a neutral error */ });
+    }
 
     // 服务端按 UTF-8 字节数限制密码长度（BCrypt 只取前 72 字节）。
     const MIN_PASSWORD_LENGTH = 8;

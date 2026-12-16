@@ -58,6 +58,7 @@
             msg_bad_credentials: '用户名或密码错误',
             msg_service_unavailable: '服务暂时不可用，请稍后再试',
             msg_registered_ok: '注册成功，请登录',
+            msg_auth_required: '请先登录后再访问该页面',
 
             /* register (register.html) */
             title_register: '注册 · 校园图书馆',
@@ -150,6 +151,7 @@
             msg_bad_credentials: 'Wrong username or password',
             msg_service_unavailable: 'Service temporarily unavailable. Please try again later.',
             msg_registered_ok: 'Registration successful. Please sign in.',
+            msg_auth_required: 'Please sign in to access this page',
 
             /* register (register.html) */
             title_register: 'Register · Campus Library',

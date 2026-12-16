@@ -79,6 +79,7 @@
                     <h2 class="auth-title" data-i18n="login_title">登录</h2>
 
                     <form action="/login" method="post">
+                        <input type="hidden" name="csrf" value="">
                         <div class="auth-field">
                             <label for="u" data-i18n="label_username">用户名</label>
                             <input id="u" name="username" autocomplete="username" required>
@@ -112,6 +113,16 @@
     const msg = document.getElementById('msg');
     let focused = false;
 
+    // P0 #2: the pages are static, so fetch the session-bound CSRF token and put it
+    // into the form's hidden field before submit.
+    const csrfInput = document.querySelector('input[name="csrf"]');
+    if (csrfInput) {
+        fetch('/csrf', { credentials: 'same-origin' })
+            .then(function (r) { return r.text(); })
+            .then(function (token) { csrfInput.value = token; })
+            .catch(function () { /* submit will fail closed with a neutral error */ });
+    }
+
     function render() {
         if (params.get('error')) {
             // 'db' means the servlet could not reach the database; do not blame the password.
@@ -128,6 +139,10 @@
         } else if (params.get('registered')) {
             msg.textContent = I18N.t('msg_registered_ok');
             msg.classList.add('msg--success');
+        } else if (params.get('auth')) {
+            // Redirected here by AuthFilter because the session was missing/expired.
+            msg.textContent = I18N.t('msg_auth_required');
+            msg.classList.remove('msg--success');
         }
     }
 
