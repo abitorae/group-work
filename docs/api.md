@@ -14,10 +14,11 @@ Authenticates a reader against the `users` table.
 |------------|----------|-------|
 | `username` | yes      | Matched against `users.username` (case-insensitive `_ci` collation). |
 | `password` | yes      | Checked against the stored BCrypt hash, or the legacy plaintext row (which is transparently rehashed on success). |
+| `csrf`     | yes      | Session CSRF token. The login page ships it server-rendered in the hidden `csrf` input (no JS needed); a client must send the cookie jar from `GET /csrf` (or the server-rendered token) along with this field. |
 
 **Success**
 
-`302 Location: /home.html?user=<url-encoded username>`
+`302 Location: /home.html` — the username is server-rendered from the session, so no `?user=` param is needed.
 
 **Failure**
 
@@ -46,6 +47,7 @@ insert; the plaintext never reaches the database.
 | `username`         | yes      | Trimmed; must be non-empty and ≤ 64 characters (`users.username` is `VARCHAR(64)`). |
 | `password`         | yes      | Must satisfy the password policy (below). |
 | `confirm_password` | yes      | Must equal `password`. |
+| `csrf`             | yes      | Session CSRF token. The register page ships it server-rendered in the hidden `csrf` input (no JS needed); a client must send the cookie jar from `GET /csrf` (or the server-rendered token) along with this field. |
 
 **Password policy** (NIST SP 800-63B aligned, implemented once in
 `src/groupwork/auth/PasswordPolicy.java` and mirrored by the client checklist in
