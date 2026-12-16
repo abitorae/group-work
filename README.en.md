@@ -57,7 +57,7 @@ group-work/
 ├── src/groupwork/auth/    # Servlets (LoginServlet, RegisterServlet)
 ├── src/groupwork/db/      # DB helper (Dao)
 ├── web/                   # 4 pages + css/ + assets/ (design kit) + favicon.ico + WEB-INF/web.xml
-├── db/schema.sql          # Idempotent schema + seed user admin (password stored as a BCrypt hash)
+├── db/schema.sql          # Idempotent schema (no login account seeded; create the first via /register)
 ├── Dockerfile             # App image: Maven build → Tomcat 10 + headless JRE 21
 ├── Dockerfile.db          # DB image: mariadb:11 + db/schema.sql
 ├── docker-compose.yml     # db + app, healthcheck, DB_URL=jdbc:mariadb://db:3306/groupwork
@@ -138,7 +138,10 @@ Then deploy `target/ROOT.war` to a local Tomcat 10 and open <http://localhost:80
 
 ```sh
 docker compose up -d --build
-curl -i -X POST -d "username=admin&password=ChangeMe-Strong-2026!" http://localhost:8080/login
+# schema.sql seeds no login account. On a fresh deploy, register one first
+# (choose your own password; it must satisfy the NIST 800-63B policy), then log in:
+curl -i -X POST -d "username=admin&password=Choose-A-Strong-Secret-123" http://localhost:8080/register
+curl -i -X POST -d "username=admin&password=Choose-A-Strong-Secret-123" http://localhost:8080/login
 # expect: 302 Location: /home.html?user=admin
 ```
 
@@ -148,7 +151,7 @@ Teardown:
 docker compose down        # add -v to also drop the db-data volume
 ```
 
-**Credentials** come from `docker-compose.yml` (and `Dockerfile.db`): database/user `groupwork`, password `groupwork_pw`, seeded login `admin` / `ChangeMe-Strong-2026!` (stored as a BCrypt hash; **dev-only**). `docker-compose.yml` reads DB/app passwords from `.env` via `${VAR}` interpolation: run `cp .env.example .env` first (defaults work for dev); override in production and keep real secrets out of version control. The database is published on host port **3307** (`3307:3306`), so a local client can connect to `localhost:3307`.
+**Database credentials** come from `docker-compose.yml` (and `Dockerfile.db`): database/user `groupwork`, password `groupwork_pw`. **schema.sql no longer seeds any login account** (the old built-in `admin` / `ChangeMe-Strong-2026!` was removed so no deployment ships a publicly known credential); create the first account via `/register`, or with a one-off migration that writes a BCrypt hash. `docker-compose.yml` reads DB/app passwords from `.env` via `${VAR}` interpolation: run `cp .env.example .env` first (defaults work for dev); override in production and keep real secrets out of version control. The database is published on host port **3307** (`3307:3306`), so a local client can connect to `localhost:3307`.
 
 ## Run with Podman (kube play)
 

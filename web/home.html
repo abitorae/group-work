@@ -42,7 +42,7 @@
                 <header class="workspace__head">
                     <div>
                         <p class="hero-kicker" data-i18n="home_kicker">校园图书馆 · 读者主页</p>
-                        <h1 id="welcome" class="hero-title workspace__welcome" data-i18n="home_welcome">登录成功</h1>
+                        <h1 id="welcome" class="hero-title workspace__welcome"><span data-i18n="home_welcome">登录成功</span> · <span><!--USERNAME--></span></h1>
                         <p class="hero-lead" data-i18n="home_lead">您的图书馆服务主页：馆藏检索、我的借阅与活动公告。</p>
                     </div>
                     <a class="btn btn--secondary" href="/logout" data-i18n="btn_logout">退出登录</a>
@@ -95,24 +95,5 @@
 <script type="module" src="/assets/system.js"></script>
 <script type="module" src="/assets/motion.js"></script>
 <script src="/assets/i18n.js"></script>
-<script>
-(function () {
-    'use strict';
-    // LoginServlet 登录成功后跳转到本页并带上 ?user=用户名
-    const user = new URLSearchParams(location.search).get('user');
-    const welcome = document.getElementById('welcome');
-
-    function render() {
-        if (user) {
-            welcome.textContent = I18N.t('home_welcome_user').split('{user}').join(user);
-        } else {
-            welcome.textContent = I18N.t('home_welcome');
-        }
-    }
-
-    render();
-    document.addEventListener('langchange', render);
-})();
-</script>
 </body>
 </html>

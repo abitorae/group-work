@@ -49,9 +49,19 @@ public class HomeServlet extends HttpServlet {
     private static final String LOANS_ROWS = "<!--LOANS_ROWS-->";
     private static final String EVENTS_ROWS = "<!--EVENTS_ROWS-->";
     private static final String SEARCH_Q = "<!--SEARCH_Q-->";
+    private static final String USERNAME = "<!--USERNAME-->";
+    /** Generic greeting shown when no session user is present (defensive; AuthFilter normally guarantees one). */
+    private static final String GUEST_GREETING = "读者";
 
     private static final DateTimeFormatter DAY = DateTimeFormatter.ofPattern("yyyy-MM-dd");
     private static final DateTimeFormatter MINUTE = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm");
+
+    /*
+     * Finding 14: the template is read from disk exactly once per JVM and
+     * reused for every request. The cached string is immutable; per-request
+     * substitution happens on a fresh String each time (String.replace).
+     */
+    private static volatile String cachedTemplate;
 
     /* Stateless DAOs: one instance per servlet lifetime is safe. */
     private final UserDAO users = new UserDAO();
@@ -90,7 +100,10 @@ public class HomeServlet extends HttpServlet {
             throw new ServletException("Home page query failed", e);
         }
 
+        // Server-render the identity from the session (never from a query param).
+        String displayName = username == null ? GUEST_GREETING : username;
         String html = loadTemplate()
+                .replace(USERNAME, escape(displayName))
                 .replace(SEARCH_Q, escape(query))
                 .replace(CATALOGUE_ROWS, renderCatalogue(books))
                 .replace(LOANS_ROWS, renderLoans(activeLoans))
@@ -107,13 +120,29 @@ public class HomeServlet extends HttpServlet {
                 kv("loans", activeLoans.size()), kv("events", upcoming.size()));
     }
 
+    /**
+     * Returns the home template, reading it from the servlet context only on
+     * the first call (Finding 14). Subsequent requests reuse the cached copy;
+     * the string is immutable and replaced per request, so it is safe to share.
+     */
     private String loadTemplate() throws IOException {
-        try (InputStream in = getServletContext().getResourceAsStream(TEMPLATE)) {
-            if (in == null) {
-                throw new IOException("Home page template not found: " + TEMPLATE);
-            }
-            return new String(in.readAllBytes(), StandardCharsets.UTF_8);
+        String html = cachedTemplate;
+        if (html != null) {
+            return html;
         }
+        synchronized (HomeServlet.class) {
+            html = cachedTemplate;
+            if (html == null) {
+                try (InputStream in = getServletContext().getResourceAsStream(TEMPLATE)) {
+                    if (in == null) {
+                        throw new IOException("Home page template not found: " + TEMPLATE);
+                    }
+                    html = new String(in.readAllBytes(), StandardCharsets.UTF_8);
+                }
+                cachedTemplate = html;
+            }
+        }
+        return html;
     }
 
     private static String renderCatalogue(List<CatalogDAO.BookRecord> books) {

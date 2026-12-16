@@ -8,6 +8,18 @@
   JSESSIONID on our own top-level navigations and same-site POSTs, while
   blocking it on cross-site POSTs.
 
+  SECURE COOKIE FLAG (audit finding #12): the Secure flag is intentionally NOT
+  enabled here, because the local dev/verification toolchain serves plain HTTP
+  on 127.0.0.1 and a Secure cookie would not be sent back over HTTP, breaking
+  the curl login flow. Enable it AT THE TLS TERMINATOR in production by adding
+  the secure attribute below. The exact declaration to use there is:
+
+      <CookieProcessor sameSiteCookies="lax" secure="true"/>
+
+  When deployed behind HTTPS (a reverse proxy that terminates TLS and forwards
+  to Tomcat over a trusted loopback), this is the only change needed; the
+  JSESSIONID will then only be transmitted over TLS.
+
   JNDI DataSource: container-managed JDBC pool (Tomcat DBCP), consumed by
   src/groupwork/db/Dao.java via java:comp/env/jdbc/groupwork. The type is
   javax.sql.DataSource (JDBC's javax.sql namespace is not Jakarta-renamed, and

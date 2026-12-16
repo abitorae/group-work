@@ -32,6 +32,13 @@ public class LoginServlet extends HttpServlet {
     /** Data access for the users table; stateless, so one per servlet is fine. */
     private final UserDAO users = new UserDAO();
 
+    /**
+     * A real BCrypt hash at the same cost as stored hashes, verified against
+     * when the username does not exist so an unknown account costs the same one
+     * BCrypt check as a known one. Computed once at class init; timing is stable.
+     */
+    private static final String DUMMY_HASH = PasswordPolicy.hash("timing-equalization-dummy");
+
     @Override
     protected void doPost(HttpServletRequest req, HttpServletResponse resp) throws IOException {
         // Keep parity with RegisterServlet; otherwise non-ASCII usernames never match.
@@ -47,7 +54,10 @@ public class LoginServlet extends HttpServlet {
             return;
         }
 
+        // Keep parity with RegisterServlet: trim surrounding whitespace so
+        // " alice " authenticates as alice instead of failing the lookup.
         String username = req.getParameter("username");
+        username = username == null ? null : username.trim();
         String password = req.getParameter("password");
 
         AuthResult result = authenticate(username, password);
@@ -67,8 +77,9 @@ public class LoginServlet extends HttpServlet {
             // Fresh CSRF token bound to the new session.
             Csrf.ensureToken(req);
 
-            String target = req.getContextPath() + "/home.html?user="
-                    + URLEncoder.encode(username, StandardCharsets.UTF_8);
+            // The session is the authoritative identity; never carry it in a
+            // query parameter (the home page renders it from the session).
+            String target = req.getContextPath() + "/home.html";
             LOG.info("login_success", kv("event", "login_success"),
                     kv("username", username), kv("client_ip", ClientIp.of(req)));
             resp.sendRedirect(target);
@@ -143,6 +154,9 @@ public class LoginServlet extends HttpServlet {
             return new AuthResult(false, true, null);
         }
         if (user == null) {
+            // Equalize timing: an unknown username must still pay one BCrypt
+            // verification, otherwise response latency enumerates usernames.
+            PasswordPolicy.check(password, DUMMY_HASH);
             log("Login Failed: unknown username=" + username);
             return new AuthResult(false, false, null);
         }
@@ -173,7 +187,7 @@ public class LoginServlet extends HttpServlet {
             resetAttempts(user.id());
             return new AuthResult(true, false, user.role());
         }
-        recordFailure(user.id(), user.failedAttempts());
+        recordFailure(user.id());
         return new AuthResult(false, false, user.role());
     }
 
@@ -192,9 +206,9 @@ public class LoginServlet extends HttpServlet {
      * window. A failure to record is logged, never surfaced, so it cannot be
      * used as an oracle to distinguish real usernames.
      */
-    private void recordFailure(long id, int currentAttempts) {
+    private void recordFailure(long id) {
         try {
-            users.recordLoginFailure(id, currentAttempts, MAX_FAILED_ATTEMPTS, LOCKOUT_MINUTES);
+            users.recordLoginFailure(id, MAX_FAILED_ATTEMPTS, LOCKOUT_MINUTES);
         } catch (SQLException e) {
             log("Failed to record login failure: id=" + id + ", " + e.getMessage());
         }

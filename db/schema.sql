@@ -30,13 +30,13 @@ CREATE TABLE IF NOT EXISTS users (
     UNIQUE KEY uq_users_username (username)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
--- Seed account admin / ChangeMe-Strong-2026! (dev-only), stored as a BCrypt
--- hash so no plaintext is ever written by a fresh install. This is a dev seed
--- only: change it before any non-dev deployment. Rows left as plaintext by
--- older builds still work: LoginServlet accepts them once and rehashes on first
--- successful login.
-INSERT IGNORE INTO users (username, password) VALUES
-    ('admin', '$2a$10$s/0hB1ZRsY7kck02bZloFe1boevZHCJ9AWbLGBz9rsJroXFUy7w2i');
+-- No login account is seeded, by design: an earlier version of this file
+-- inserted a well-known "admin" / password pair, so every deployment that ran
+-- it shipped with a publicly documented credential. Create the first account
+-- through /register (BCrypt-hashed by the app) or a one-off migration that
+-- stores a BCrypt hash, then change it before any non-dev exposure.
+-- Rows left as plaintext by older builds still work: LoginServlet accepts them
+-- once and rehashes on first successful login.
 
 -- ============================================================================
 -- Reader-portal tables (P2 #16): catalogue, loans, events.
@@ -71,7 +71,12 @@ CREATE TABLE IF NOT EXISTS loans (
     due_date    DATE         NOT NULL,
     returned_at DATETIME     NULL,
     PRIMARY KEY (id),
-    UNIQUE KEY uq_loans_user_book_due (user_id, book_id, due_date),
+    -- Deliberately no UNIQUE KEY over (user_id, book_id, due_date): due_date is
+    -- mutable, so that key would block legitimate renewals/duplicates while
+    -- still permitting two concurrently active loans for the same pair with
+    -- different dates. "One active loan per user/book" is enforced in
+    -- application SQL with WHERE NOT EXISTS against rows whose returned_at IS
+    -- NULL. idx_loans_user keeps the per-reader lookup fast.
     KEY idx_loans_user (user_id),
     KEY idx_loans_book (book_id),
     CONSTRAINT fk_loans_user FOREIGN KEY (user_id) REFERENCES users (id),
@@ -105,8 +110,10 @@ FROM (
 ) s
 WHERE NOT EXISTS (SELECT 1 FROM books);
 
--- Demo loans for the seeded admin reader (id looked up by username so the seed
--- stays valid even if the admin row's id differs). Seeded once per reader.
+-- Demo loans for a reader named 'admin' (id looked up by username so the seed
+-- stays valid even if that row's id differs). The users table no longer seeds
+-- an account, so this INSERT selects zero rows until an 'admin' reader is
+-- created via /register; it becomes a one-time seed afterwards.
 INSERT INTO loans (user_id, book_id, due_date, returned_at)
 SELECT u.id, b.id, d.due, NULL
 FROM users u

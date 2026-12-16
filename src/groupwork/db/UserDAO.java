@@ -96,23 +96,32 @@ public final class UserDAO {
     }
 
     /**
-     * Increments the failure counter and, once it reaches the threshold, sets a
-     * lockout window using the database clock. Fully parameterized: the scheme,
-     * table and column names are constants; every value is bound.
+     * Atomically increments the failure counter and, once it reaches the
+     * threshold, sets a lockout window using the database clock. The counter is
+     * read and written in a single UPDATE, so concurrent failed logins cannot
+     * lose increments (brute-force bypass) or leave the row locked forever
+     * (account DoS). An expired lock is treated as a fresh count of 0, i.e. the
+     * attempt that finds it expired becomes attempt 1 and clears the window.
+     * Fully parameterized: the scheme, table and column names are constants;
+     * every value is bound.
+     *
+     * <p>MariaDB evaluates single-table UPDATE assignments left to right, so
+     * the {@code locked_until} check sees the pre-update (expired?) value while
+     * the threshold check sees the new {@code failed_attempts} count.</p>
      */
-    public void recordLoginFailure(long id, int currentAttempts,
-                                   int maxAttempts, int lockoutMinutes) throws SQLException {
-        int newCount = currentAttempts + 1;
-        String sql = "UPDATE users SET failed_attempts = ?, "
-                + "locked_until = IF(? >= ?, DATE_ADD(NOW(), INTERVAL ? MINUTE), locked_until) "
+    public void recordLoginFailure(long id, int maxAttempts, int lockoutMinutes)
+            throws SQLException {
+        String sql = "UPDATE users SET "
+                + "failed_attempts = IF(locked_until IS NOT NULL AND locked_until <= NOW(), 1, "
+                + "failed_attempts + 1), "
+                + "locked_until = IF(failed_attempts >= ?, "
+                + "DATE_ADD(NOW(), INTERVAL ? MINUTE), NULL) "
                 + "WHERE id = ?";
         try (Connection conn = dao.getConnection();
              PreparedStatement stmt = conn.prepareStatement(sql)) {
-            stmt.setInt(1, newCount);
-            stmt.setInt(2, newCount);
-            stmt.setInt(3, maxAttempts);
-            stmt.setInt(4, lockoutMinutes);
-            stmt.setLong(5, id);
+            stmt.setInt(1, maxAttempts);
+            stmt.setInt(2, lockoutMinutes);
+            stmt.setLong(3, id);
             stmt.executeUpdate();
         }
     }

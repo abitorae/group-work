@@ -55,7 +55,7 @@ group-work/
 ├── src/groupwork/auth/    # Servlet（LoginServlet、RegisterServlet）
 ├── src/groupwork/db/      # 数据库辅助类（Dao）
 ├── web/                   # 4 个页面 + css/ + assets/（设计套件）+ favicon.ico + WEB-INF/web.xml
-├── db/schema.sql          # 幂等 schema + 种子用户 admin（密码以 BCrypt 哈希存储）
+├── db/schema.sql          # 幂等 schema（不预置任何登录账号；首个账号经 /register 创建）
 ├── Dockerfile             # 应用镜像：Maven 构建 → Tomcat 10 + headless JRE 21
 ├── Dockerfile.db          # 数据库镜像：mariadb:11 + db/schema.sql
 ├── docker-compose.yml     # db + app，健康检查，DB_URL=jdbc:mariadb://db:3306/groupwork
@@ -132,7 +132,10 @@ mariadb -u root -p < db/schema.sql
 
 ```sh
 docker compose up -d --build
-curl -i -X POST -d "username=admin&password=ChangeMe-Strong-2026!" http://localhost:8080/login
+# schema.sql 不预置任何登录账号。首次部署先注册一个账号（密码自选，须满足
+# NIST 800-63B 策略），再用它登录：
+curl -i -X POST -d "username=admin&password=Choose-A-Strong-Secret-123" http://localhost:8080/register
+curl -i -X POST -d "username=admin&password=Choose-A-Strong-Secret-123" http://localhost:8080/login
 # 预期：302 Location: /home.html?user=admin
 ```
 
@@ -142,7 +145,7 @@ curl -i -X POST -d "username=admin&password=ChangeMe-Strong-2026!" http://localh
 docker compose down        # 加 -v 可同时删除 db-data 数据卷
 ```
 
-**凭据**来自 `docker-compose.yml`（及 `Dockerfile.db`）：数据库/用户 `groupwork`，密码 `groupwork_pw`，种子登录账号 `admin` / `ChangeMe-Strong-2026!`（库内以 BCrypt 哈希存储，**仅开发用**）。`docker-compose.yml` 通过 `${VAR}` 从 `.env` 读取数据库/应用密码：先 `cp .env.example .env`（默认值可直接开发），生产环境请修改 `.env` 后不再回填真实密码到版本库。数据库端口映射为宿主机 **3307**（`3307:3306`），本机客户端可连 `localhost:3307`。
+**数据库凭据**来自 `docker-compose.yml`（及 `Dockerfile.db`）：数据库/用户 `groupwork`，密码 `groupwork_pw`。**schema.sql 不再预置任何登录账号**（旧版本内置的 `admin` / `ChangeMe-Strong-2026!` 已移除，避免部署自带公开已知凭据）；首个账号请通过 `/register` 创建，或由一次性迁移写入 BCrypt 哈希。`docker-compose.yml` 通过 `${VAR}` 从 `.env` 读取数据库/应用密码：先 `cp .env.example .env`（默认值可直接开发），生产环境请修改 `.env` 后不再回填真实密码到版本库。数据库端口映射为宿主机 **3307**（`3307:3306`），本机客户端可连 `localhost:3307`。
 
 ## 使用 Podman 运行（kube play）
 
