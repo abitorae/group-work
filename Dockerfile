@@ -74,7 +74,6 @@ RUN mkdir -p /usr/share/tomcat10/temp /etc/tomcat10/conf/Catalina/localhost \
 ENV DB_URL=jdbc:mariadb://127.0.0.1:3306/groupwork
 ENV DB_NAME=groupwork
 ENV DB_USER=groupwork
-ENV DB_PASSWORD=groupwork_pw
 
 COPY entrypoint.sh /entrypoint.sh
 RUN sed -i 's/\r$//' /entrypoint.sh && chmod +x /entrypoint.sh

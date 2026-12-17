@@ -6,7 +6,6 @@ FROM mariadb:11
 # DB_NAME / DB_USER / DB_PASSWORD (see docker-compose.yml).
 ENV MARIADB_DATABASE=groupwork
 ENV MARIADB_USER=groupwork
-ENV MARIADB_PASSWORD=groupwork_pw
 
 # Seed schema (idempotent: CREATE DATABASE/TABLE IF NOT EXISTS + INSERT IGNORE).
 # The official mariadb entrypoint runs any *.sql in /docker-entrypoint-initdb.d/
