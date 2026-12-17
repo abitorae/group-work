@@ -268,6 +268,17 @@ html[data-radius="soft"] { --r-sm: 5px; --r-md: 9px; --r-lg: 14px; --r-btn: 6px;
 .auth-card input::placeholder { color: var(--muted); }
 .auth-card input.invalid,
 .auth-card input[aria-invalid="true"] { border-color: var(--danger); }
+/* a soft focus ring in place of the outline: a 1px accent line and a faint halo, there at once */
+.auth-card input:focus {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent), 0 0 0 4px color-mix(in oklab, var(--accent) 18%, transparent);
+}
+.auth-card input.invalid:focus,
+.auth-card input[aria-invalid="true"]:focus {
+  border-color: var(--danger);
+  box-shadow: 0 0 0 1px var(--danger), 0 0 0 4px color-mix(in oklab, var(--danger) 18%, transparent);
+}
 
 /* password field + show/hide toggle */
 .pw { position: relative; }
@@ -287,9 +298,10 @@ html[data-radius="soft"] { --r-sm: 5px; --r-md: 9px; --r-lg: 14px; --r-btn: 6px;
   background: transparent;
   color: var(--muted);
   cursor: pointer;
-  transition: color var(--dur) var(--ease), background var(--dur) var(--ease);
+  transition: color var(--dur) var(--ease), background var(--dur) var(--ease), transform var(--dur) var(--ease);
 }
 .toggle-password:hover { color: var(--ink); background: var(--p-surface); }
+.toggle-password:active { transform: translateY(-50%) scale(.92); }
 .toggle-password.is-visible { color: var(--accent); }
 
 /* password checklist */
@@ -349,7 +361,8 @@ html[data-radius="soft"] { --r-sm: 5px; --r-md: 9px; --r-lg: 14px; --r-btn: 6px;
   border: 1px solid transparent;
   font: 500 15px/1 var(--font-text);
   cursor: pointer;
-  transition: transform var(--dur) var(--ease), background var(--dur) var(--ease);
+  transition: transform var(--dur) var(--ease), background var(--dur) var(--ease),
+              box-shadow var(--dur) var(--ease), border-color var(--dur) var(--ease);
 }
 .btn:active { transform: translateY(1px); }
 .btn--primary {
@@ -489,10 +502,13 @@ html[data-radius="soft"] { --r-sm: 5px; --r-md: 9px; --r-lg: 14px; --r-btn: 6px;
   border: 1px solid var(--card-line);
   border-radius: var(--r-btn);
   padding: 9px 12px;
+  transition: border-color var(--dur) var(--ease), box-shadow var(--dur) var(--ease), background-color var(--dur) var(--ease);
 }
-.search-form__input:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 1px;
+.search-form__input:hover { border-color: color-mix(in oklab, var(--ink) 32%, transparent); }
+.search-form__input:focus {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent), 0 0 0 4px color-mix(in oklab, var(--accent) 18%, transparent);
 }
 .catalogue-list, .loan-list, .event-list {
   list-style: none;
@@ -510,6 +526,16 @@ html[data-radius="soft"] { --r-sm: 5px; --r-md: 9px; --r-lg: 14px; --r-btn: 6px;
   border: 1px solid var(--card-line);
   border-radius: var(--r-sm);
   background: var(--p-bg);
+}
+.catalogue-item, .loan-item, .event-item {
+  transition: border-color var(--dur) var(--ease), background-color var(--dur) var(--ease), transform var(--dur) var(--ease);
+}
+@media (hover: hover) and (pointer: fine) {
+  .catalogue-item:hover, .loan-item:hover, .event-item:hover {
+    border-color: color-mix(in oklab, var(--ink) 22%, transparent);
+    background: var(--card-bg);
+    transform: translateY(-1px);
+  }
 }
 .catalogue-item__title, .loan-item__title, .event-item__title {
   font: 500 14px/1.35 var(--font-text);
@@ -600,10 +626,11 @@ html[data-radius="soft"] { --r-sm: 5px; --r-md: 9px; --r-lg: 14px; --r-btn: 6px;
   border-radius: 999px;
   cursor: pointer;
   min-width: 34px;
-  transition: background .18s, color .18s;
+  transition: background var(--dur) var(--ease), color var(--dur) var(--ease), transform var(--dur) var(--ease);
 }
 .lang-toggle__btn[lang="zh-CN"] { letter-spacing: .04em; }
 .lang-toggle__btn:hover { color: var(--ink); }
+.lang-toggle__btn:active { transform: scale(.95); }
 .lang-toggle__btn[aria-pressed="true"] {
   background: var(--p-accent);
   color: var(--p-accent-ink);

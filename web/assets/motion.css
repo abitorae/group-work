@@ -297,9 +297,41 @@ html:not([data-motion="off"]) .field :is(input, select, textarea):focus, .m-inpu
 .hero[data-enter] .m-w { display: inline-block; overflow: clip; vertical-align: top; padding-bottom: .12em; margin-bottom: -.12em; }
 .hero[data-enter] .m-w__in { display: inline-block; }
 
+/* ---------------------------------------------------------------- this app: page entrances
+   The hero words enter above. The two blocks that are not siblings of the h1 — the auth card on
+   the auth pages and the workspace cards on home — settle in once on first paint, a soft fade-up
+   on the hero's own ease. Under reduced motion the block below is skipped, so they stand as
+   written; the system.css kill-switch still runs any transition in .001ms. */
+@keyframes m-fade-up { from { opacity: 0; transform: translateY(14px); } }
+@keyframes m-fade-in  { from { opacity: 0; } }
+
+@media screen and (prefers-reduced-motion: no-preference) {
+  html:not([data-motion="off"]) .hero[data-enter] .auth-card { animation: m-fade-up 420ms var(--m-ease-enter) both; animation-delay: 340ms; }
+  html:not([data-motion="off"]) .hero[data-enter] .workspace__grid .home-section { animation: m-fade-up 420ms var(--m-ease-enter) both; }
+  html:not([data-motion="off"]) .hero[data-enter] .workspace__grid .home-section:nth-child(1) { animation-delay: 200ms; }
+  html:not([data-motion="off"]) .hero[data-enter] .workspace__grid .home-section:nth-child(2) { animation-delay: 280ms; }
+  html:not([data-motion="off"]) .hero[data-enter] .workspace__grid .home-section:nth-child(3) { animation-delay: 360ms; }
+}
+
+/* the app's own cards lift like the kit's .card: the catalogue card and the home workspace cards */
+html:not([data-motion="off"]) .catalogue-card,
+html:not([data-motion="off"]) .home-section {
+  transition: transform var(--m-out) var(--m-ease), border-color var(--m-out) var(--m-ease), box-shadow var(--m-out) var(--m-ease);
+}
+@media (hover: hover) and (pointer: fine) {
+  html:not([data-motion="off"]) .catalogue-card:not(.m-nolift):hover,
+  html:not([data-motion="off"]) .home-section:not(.m-nolift):hover {
+    transform: translateY(var(--m-lift));
+    border-color: color-mix(in oklab, var(--ink) 16%, transparent);
+    box-shadow: 0 1px 2px rgba(28, 42, 35, .06), 0 14px 32px -18px rgba(28, 42, 35, .35);
+    transition-duration: 180ms;
+  }
+}
+
 /* ---------------------------------------------------------------- reduced motion */
 @media (prefers-reduced-motion: reduce) {
   html:not([data-motion="off"]) .card:hover, html:not([data-motion="off"]) .card--open:hover > .panel,
+  html:not([data-motion="off"]) .catalogue-card:hover, html:not([data-motion="off"]) .home-section:hover,
   html:not([data-motion="off"]) :is(a, .card:has(a), .m-zoom):hover :is(.frame__img, .tile__media > img, img, video),
   html:not([data-motion="off"]) .btn:is(:hover, :active), html:not([data-motion="off"]) :is(.btn--arrow, .link):hover::after,
   :is(a, button):hover > .m-arrow :is(.m-arrow__head, .m-arrow__stem) { transform: none !important; }
