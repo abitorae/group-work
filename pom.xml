@@ -90,6 +90,27 @@
         </dependency>
     </dependencies>
 
+    <!-- ===== Dependency management =====
+         Force every transitive Jackson artifact (jackson-databind / jackson-core /
+         jackson-annotations) to a patched release. logstash-logback-encoder 8.0
+         pulls in Jackson 2.17.2, which carries several HIGH CVEs (CVE-2026-89407,
+         CVE-2026-91777, CVE-2026-91776, CVE-2026-68497, CVE-2026-68494,
+         CVE-2026-54513, CVE-2026-54512, CVE-2025-52999) that fail the Trivy
+         CRITICAL/HIGH gate. Jackson 2.x keeps binary compatibility across minor
+         releases, so overriding to the latest 2.23.1 is safe for the encoder's
+         runtime use. -->
+    <dependencyManagement>
+        <dependencies>
+            <dependency>
+                <groupId>com.fasterxml.jackson</groupId>
+                <artifactId>jackson-bom</artifactId>
+                <version>2.23.1</version>
+                <type>pom</type>
+                <scope>import</scope>
+            </dependency>
+        </dependencies>
+    </dependencyManagement>
+
     <build>
         <finalName>ROOT</finalName>
         <sourceDirectory>src</sourceDirectory>
