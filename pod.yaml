@@ -5,9 +5,9 @@
 # a single pod, with the same image names, environment variables, ports, and
 # volume. Keep it in sync with docker-compose.yml.
 #
-# Run it:
-#   podman build -f Dockerfile    -t groupwork-app:latest .
-#   podman build -f Dockerfile.db -t groupwork-db:latest .
+# Run it (images are pulled from the ghcr.io registry — no local build needed):
+#   app image: ghcr.io/abitorae/group-work:latest  (group-work)
+#   db  image: ghcr.io/abitorae/group-work-db:latest (group-work-db)
 #   podman kube play pod.yaml
 #
 # Teardown:
@@ -18,11 +18,13 @@
 # infra container), so the app reaches the db on loopback at 127.0.0.1:3306.
 # docker-compose instead uses the service name `db` on its own network.
 #
-# NOTE on schema seeding: the db container uses groupwork-db:latest, i.e. the
-# image built from Dockerfile.db, which COPYs db/schema.sql into
-# /docker-entrypoint-initdb.d/ (run on first init of an empty data dir).
+# NOTE on schema seeding: the db container uses ghcr.io/abitorae/group-work-db:latest,
+# pulled from the ghcr.io registry (no local build needed), which COPYs
+# db/schema.sql into /docker-entrypoint-initdb.d/ (run on first init of an empty
+# data dir).
 #
-# NOTE on the app entrypoint: groupwork-app:latest (Dockerfile) already sets
+# NOTE on the app entrypoint: ghcr.io/abitorae/group-work:latest, pulled from the
+# ghcr.io registry (no local build needed), already sets
 # ENTRYPOINT ["/entrypoint.sh"], so the app container needs no command/args.
 #
 # NOTE on the db-data volume: it is a persistentVolumeClaim with claimName
