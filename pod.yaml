@@ -55,7 +55,7 @@ spec:
   containers:
     # db container — MariaDB 11, built from Dockerfile.db (seeds db/schema.sql).
     - name: db
-      image: groupwork-db:latest
+      image: ghcr.io/abitorae/group-work-db:latest
       env:
         - name: MARIADB_DATABASE
           value: groupwork
@@ -76,7 +76,7 @@ spec:
     # app container — Tomcat 10 + headless JRE 21, ROOT.war deployed, built from
     # Dockerfile (which sets ENTRYPOINT /entrypoint.sh).
     - name: app
-      image: groupwork-app:latest
+      image: ghcr.io/abitorae/group-work:latest
       env:
         # 127.0.0.1:3306 because the app and db share the pod network namespace
         # (docker-compose uses db:3306 instead).
