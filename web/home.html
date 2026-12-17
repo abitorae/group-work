@@ -64,9 +64,18 @@
                                    data-i18n-attr="placeholder:home_search_placeholder">
                             <button class="btn btn--primary" type="submit" data-i18n="home_search_btn">检索</button>
                         </form>
+                        <form class="search-form isbn-form" method="get" action="/isbn" role="search">
+                            <label class="visually-hidden" for="isbn-q" data-i18n="isbn_label">ISBN 检索</label>
+                            <input id="isbn-q" class="search-form__input" type="search" name="isbn"
+                                   placeholder="ISBN-13"
+                                   data-i18n-attr="placeholder:isbn_placeholder">
+                            <button class="btn btn--secondary" type="submit" data-i18n="isbn_btn">ISBN 检索</button>
+                        </form>
+                        <!--FACET_CONTROLS-->
                         <ul class="catalogue-list">
                             <!--CATALOGUE_ROWS-->
                         </ul>
+                        <!--PAGINATION-->
                     </section>
 
                     <section class="home-section home-section--loans" aria-labelledby="home-loans-title">

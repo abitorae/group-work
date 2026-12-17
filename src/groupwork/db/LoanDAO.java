@@ -25,6 +25,13 @@ public final class LoanDAO {
     /** Loan period in days for a new checkout and for a renewal. */
     public static final int LOAN_PERIOD_DAYS = 28;
 
+    /**
+     * Reservation window in days for a fulfilled hold (roadmap item 6): when a
+     * position-1 hold is fulfilled the copy is reserved for the holder with a
+     * short due date so the next reader in line is not blocked indefinitely.
+     */
+    public static final int RESERVATION_PERIOD_DAYS = 2;
+
     private final Dao dao;
 
     /** Creates a DAO backed by the shared JNDI connection provider. */
@@ -101,6 +108,15 @@ public final class LoanDAO {
                         ? LoanResult.NO_AVAILABILITY : LoanResult.BOOK_NOT_FOUND;
             }
             insertLoan(conn, userId, bookId);
+            // Roadmap item 6: if the checking-out reader is the position-1
+            // holder, fulfill their hold — mark it notified, remove it, compact
+            // the queue, and shorten the new loan to the reservation window. A
+            // checkout by any other reader leaves the queue untouched, so the
+            // holder keeps their place.
+            if (positionOneHolder(conn, bookId) == userId) {
+                fulfillPositionOneHold(conn, bookId);
+                setReservationDueDate(conn, userId, bookId);
+            }
             conn.commit();
             return LoanResult.SUCCESS;
         } catch (SQLException e) {
@@ -126,6 +142,17 @@ public final class LoanDAO {
                 return LoanResult.NOT_ON_LOAN;
             }
             incrementAvailable(conn, bookId);
+            // Roadmap item 6: reserve the returned copy for the next reader in
+            // the queue. The reservation is a loan with a short due date, so
+            // the copy is taken off the shelf again (availability -1) and the
+            // queue advances. Skipped if that holder already has the book on
+            // loan, which avoids a duplicate active loan.
+            long holder = positionOneHolder(conn, bookId);
+            if (holder >= 0 && !hasActiveLoan(conn, holder, bookId)) {
+                insertReservationLoan(conn, holder, bookId);
+                decrementAvailable(conn, bookId);
+                fulfillPositionOneHold(conn, bookId);
+            }
             conn.commit();
             return LoanResult.SUCCESS;
         } catch (SQLException e) {
@@ -258,6 +285,79 @@ public final class LoanDAO {
                 }
                 return LoanResult.NOT_ON_LOAN;
             }
+        }
+    }
+
+    /* ---- hold fulfillment (roadmap item 6) ----------------------------- */
+
+    /**
+     * Returns the reader id at position 1 of {@code bookId}'s hold queue, or
+     * {@code -1} when the queue is empty. Runs on the caller's transaction
+     * connection so it composes with the checkout/return transaction.
+     */
+    private long positionOneHolder(Connection conn, long bookId) throws SQLException {
+        String sql = "SELECT user_id FROM holds WHERE book_id = ? AND position = 1 LIMIT 1";
+        try (PreparedStatement stmt = conn.prepareStatement(sql)) {
+            stmt.setLong(1, bookId);
+            try (ResultSet rs = stmt.executeQuery()) {
+                return rs.next() ? rs.getLong("user_id") : -1L;
+            }
+        }
+    }
+
+    /**
+     * Fulfills the position-1 hold on {@code bookId}: marks it notified,
+     * deletes it, and compacts the queue behind it (FIFO). Returns the holder's
+     * user id, or {@code -1} when there was no position-1 hold. The notified
+     * timestamp is state only — no email/SMS is sent (roadmap item 11 is out of
+     * scope).
+     */
+    private long fulfillPositionOneHold(Connection conn, long bookId) throws SQLException {
+        long holder = positionOneHolder(conn, bookId);
+        if (holder < 0) {
+            return -1L;
+        }
+        try (PreparedStatement stmt = conn.prepareStatement(
+                "UPDATE holds SET notified_at = NOW() WHERE book_id = ? AND position = 1")) {
+            stmt.setLong(1, bookId);
+            stmt.executeUpdate();
+        }
+        try (PreparedStatement stmt = conn.prepareStatement(
+                "DELETE FROM holds WHERE book_id = ? AND position = 1")) {
+            stmt.setLong(1, bookId);
+            stmt.executeUpdate();
+        }
+        try (PreparedStatement stmt = conn.prepareStatement(
+                "UPDATE holds SET position = position - 1 WHERE book_id = ? AND position > 1")) {
+            stmt.setLong(1, bookId);
+            stmt.executeUpdate();
+        }
+        return holder;
+    }
+
+    /** Shortens the holder's just-created loan to the reservation window. */
+    private void setReservationDueDate(Connection conn, long userId, long bookId)
+            throws SQLException {
+        String sql = "UPDATE loans SET due_date = DATE_ADD(CURDATE(), INTERVAL "
+                + RESERVATION_PERIOD_DAYS + " DAY) "
+                + "WHERE user_id = ? AND book_id = ? AND returned_at IS NULL";
+        try (PreparedStatement stmt = conn.prepareStatement(sql)) {
+            stmt.setLong(1, userId);
+            stmt.setLong(2, bookId);
+            stmt.executeUpdate();
+        }
+    }
+
+    /** Creates the reserved loan for the next holder of a returned copy. */
+    private void insertReservationLoan(Connection conn, long holder, long bookId)
+            throws SQLException {
+        String sql = "INSERT INTO loans (user_id, book_id, due_date) "
+                + "VALUES (?, ?, DATE_ADD(CURDATE(), INTERVAL "
+                + RESERVATION_PERIOD_DAYS + " DAY))";
+        try (PreparedStatement stmt = conn.prepareStatement(sql)) {
+            stmt.setLong(1, holder);
+            stmt.setLong(2, bookId);
+            stmt.executeUpdate();
         }
     }
 }

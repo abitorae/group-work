@@ -2,6 +2,7 @@ package groupwork.home;
 
 import groupwork.auth.ClientIp;
 import groupwork.auth.Csrf;
+import groupwork.db.HoldDAO;
 import groupwork.db.LoanDAO;
 
 import jakarta.servlet.annotation.WebServlet;
@@ -19,15 +20,17 @@ import org.slf4j.LoggerFactory;
 import static net.logstash.logback.argument.StructuredArguments.kv;
 
 /**
- * Loan lifecycle actions (roadmap 1-4): checkout, return and renewal.
+ * Loan lifecycle actions (roadmap 1-4): checkout, return and renewal, plus the
+ * holds waitlist actions (roadmap item 6): place and release a hold.
  *
  * <p>Mapped to {@code /loan} and guarded by {@code AuthFilter}. Each action is
  * a POST carrying a CSRF token, the action name and a {@code book_id}; the
  * reader id comes from the session (never from a request parameter). On success
  * the reader is redirected back to {@code /home.html?ok=action}; on a
  * domain-level rejection (already on loan, no availability, overdue, already
- * renewed) the reader is redirected with {@code ?error=code} so the home page
- * can show a clear i18n message instead of a 500.</p>
+ * renewed, queue full, already holding) the reader is redirected with
+ * {@code ?error=code} so the home page can show a clear i18n message instead of
+ * a 500.</p>
  */
 @WebServlet("/loan")
 public class LoanServlet extends HttpServlet {
@@ -37,14 +40,23 @@ public class LoanServlet extends HttpServlet {
     /** Data access for the loans table; stateless, so one per servlet is fine. */
     private final LoanDAO loans;
 
+    /** Data access for the holds waitlist (roadmap item 6). */
+    private final HoldDAO holds;
+
     /** Container constructor: uses the shared JNDI connection provider. */
     public LoanServlet() {
-        this(new LoanDAO());
+        this(new LoanDAO(), new HoldDAO());
     }
 
     /** Constructor injection for unit tests; not invoked by the container. */
     LoanServlet(LoanDAO loans) {
+        this(loans, new HoldDAO());
+    }
+
+    /** Constructor injection for unit tests; not invoked by the container. */
+    LoanServlet(LoanDAO loans, HoldDAO holds) {
         this.loans = loans;
+        this.holds = holds;
     }
 
     @Override
@@ -73,20 +85,53 @@ public class LoanServlet extends HttpServlet {
             return;
         }
 
-        LoanDAO.LoanResult result;
         try {
-            result = switch (action) {
-                case "checkout" -> loans.checkout(userId, bookId);
-                case "return" -> loans.returnBook(userId, bookId);
-                default -> loans.renew(userId, bookId);
-            };
+            if ("hold".equals(action) || "release_hold".equals(action)) {
+                handleHoldAction(req, resp, userId, bookId, action);
+                return;
+            }
+            handleLoanAction(req, resp, userId, bookId, action);
         } catch (SQLException e) {
             LOG.error("loan_action_failed", kv("event", "loan_action_failed"),
                     kv("action", action), kv("book_id", bookId),
                     kv("user_id", userId), kv("error", e.getMessage()), e);
             resp.sendRedirect(req.getContextPath() + "/home.html?error=db");
+        }
+    }
+
+    /** Roadmap item 6: place or release a waitlist hold. */
+    private void handleHoldAction(HttpServletRequest req, HttpServletResponse resp,
+                                  Long userId, long bookId, String action) throws SQLException, IOException {
+        HoldDAO.HoldResult result = "hold".equals(action)
+                ? holds.placeHold(userId, bookId)
+                : holds.releaseHold(userId, bookId);
+
+        LOG.info("hold_action", kv("event", "hold_action"), kv("action", action),
+                kv("book_id", bookId), kv("user_id", userId),
+                kv("result", result.name()), kv("client_ip", ClientIp.of(req)));
+
+        if (result == HoldDAO.HoldResult.SUCCESS) {
+            resp.sendRedirect(req.getContextPath() + "/home.html?ok="
+                    + ("hold".equals(action) ? "hold" : "release_hold"));
             return;
         }
+        String code = switch (result) {
+            case ALREADY_HOLDING -> "already_holding";
+            case QUEUE_FULL -> "queue_full";
+            case NOT_HOLDING -> "not_holding";
+            case BOOK_NOT_FOUND -> "not_found";
+            default -> "invalid";
+        };
+        resp.sendRedirect(req.getContextPath() + "/home.html?error=" + code);
+    }
+
+    private void handleLoanAction(HttpServletRequest req, HttpServletResponse resp,
+                                  Long userId, long bookId, String action) throws SQLException, IOException {
+        LoanDAO.LoanResult result = switch (action) {
+            case "checkout" -> loans.checkout(userId, bookId);
+            case "return" -> loans.returnBook(userId, bookId);
+            default -> loans.renew(userId, bookId);
+        };
 
         LOG.info("loan_action", kv("event", "loan_action"), kv("action", action),
                 kv("book_id", bookId), kv("user_id", userId),
@@ -109,7 +154,8 @@ public class LoanServlet extends HttpServlet {
     }
 
     private static boolean isKnownAction(String action) {
-        return "checkout".equals(action) || "return".equals(action) || "renew".equals(action);
+        return "checkout".equals(action) || "return".equals(action) || "renew".equals(action)
+                || "hold".equals(action) || "release_hold".equals(action);
     }
 
     private static long parseBookId(String raw) {

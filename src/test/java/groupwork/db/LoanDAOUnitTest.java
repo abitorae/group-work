@@ -56,6 +56,8 @@ class LoanDAOUnitTest {
     @Mock private ResultSet activeRs;
     @Mock private ResultSet existsRs;
     @Mock private ResultSet reasonRs;
+    @Mock private PreparedStatement holdPositionStmt;
+    @Mock private ResultSet holdPositionRs;
 
     private LoanDAO loanDAO;
 
@@ -84,6 +86,13 @@ class LoanDAOUnitTest {
                 .thenReturn(renewStmt);
         lenient().when(conn.prepareStatement(contains("SELECT due_date, returned_at, renewed")))
                 .thenReturn(reasonStmt);
+        // Roadmap item 6: checkout/return look up the position-1 hold. With no
+        // hold present these paths are no-ops; stub an empty result so the
+        // existing loan tests exercise the same behavior as before.
+        lenient().when(conn.prepareStatement(contains("SELECT user_id FROM holds")))
+                .thenReturn(holdPositionStmt);
+        lenient().when(holdPositionStmt.executeQuery()).thenReturn(holdPositionRs);
+        lenient().when(holdPositionRs.next()).thenReturn(false);
     }
 
     /* ---- checkout ------------------------------------------------------ */

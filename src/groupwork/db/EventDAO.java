@@ -7,14 +7,22 @@ import java.sql.SQLException;
 import java.sql.Timestamp;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 
 /**
  * Instance-based data-access object for the {@code events} table (P2 #16).
  *
- * <p>Reads upcoming library activities and notices for the home page. Built on
- * the shared {@link Dao} connection provider with fully parameterized SQL,
- * matching the {@link UserDAO} pattern.</p>
+ * <p>Reads upcoming library activities and notices for the home page, and
+ * (roadmap Should item 10) implements event RSVP. Built on the shared
+ * {@link Dao} connection provider with fully parameterized SQL, matching the
+ * {@link UserDAO} pattern.</p>
+ *
+ * <p>RSVP uses the same atomic conditional-UPDATE pattern as the loan
+ * availability decrement: {@code registered_count} is incremented only while
+ * the event is under capacity, so concurrent registrations can never oversell.
+ * {@code capacity = 0} means unlimited.</p>
  */
 public final class EventDAO {
 
@@ -30,15 +38,30 @@ public final class EventDAO {
         this.dao = dao;
     }
 
-    /** An upcoming event/announcement row. */
-    public record EventRecord(String title, String body,
-                              LocalDateTime startsAt) {
+    /** Outcome of an RSVP operation. */
+    public enum RsvpResult {
+        SUCCESS, EVENT_NOT_FOUND, FULL, ALREADY_RSVP, NOT_RSVP
+    }
+
+    /** An upcoming event/announcement row, with RSVP capacity state. */
+    public record EventRecord(long id, String title, String body,
+                              LocalDateTime startsAt, int capacity,
+                              int registeredCount) {
+        /** True when the event has a finite capacity. */
+        public boolean hasCapacity() {
+            return capacity > 0;
+        }
+
+        /** True when a finite-capacity event is currently full. */
+        public boolean isFull() {
+            return hasCapacity() && registeredCount >= capacity;
+        }
     }
 
     /** Returns upcoming events (starts in the future), soonest first. */
     public List<EventRecord> findUpcoming() throws SQLException {
-        String sql = "SELECT title, body, starts_at FROM events "
-                + "WHERE starts_at >= NOW() ORDER BY starts_at LIMIT 20";
+        String sql = "SELECT id, title, body, starts_at, capacity, registered_count "
+                + "FROM events WHERE starts_at >= NOW() ORDER BY starts_at LIMIT 20";
         List<EventRecord> out = new ArrayList<>();
         try (Connection conn = dao.getConnection();
              PreparedStatement stmt = conn.prepareStatement(sql)) {
@@ -46,12 +69,147 @@ public final class EventDAO {
                 while (rs.next()) {
                     Timestamp startsAt = rs.getTimestamp("starts_at");
                     out.add(new EventRecord(
+                            rs.getLong("id"),
                             rs.getString("title"),
                             rs.getString("body"),
-                            startsAt == null ? null : startsAt.toLocalDateTime()));
+                            startsAt == null ? null : startsAt.toLocalDateTime(),
+                            rs.getInt("capacity"),
+                            rs.getInt("registered_count")));
                 }
             }
         }
         return out;
+    }
+
+    /**
+     * Registers {@code userId} for {@code eventId} in one transaction. The
+     * capacity check is a single atomic conditional UPDATE
+     * ({@code capacity = 0 OR registered_count < capacity}), so concurrent
+     * registrations cannot oversell; the RSVP row is inserted only when that
+     * UPDATE affected a row. A duplicate registration is rejected by the
+     * {@code UNIQUE(user_id, event_id)} key.
+     */
+    public RsvpResult rsvp(long userId, long eventId) throws SQLException {
+        Connection conn = dao.getConnection();
+        boolean prevAuto = conn.getAutoCommit();
+        try {
+            conn.setAutoCommit(false);
+            if (!eventExists(conn, eventId)) {
+                return RsvpResult.EVENT_NOT_FOUND;
+            }
+            if (rsvpExists(conn, userId, eventId)) {
+                return RsvpResult.ALREADY_RSVP;
+            }
+            if (incrementRegistered(conn, eventId) == 0) {
+                return RsvpResult.FULL;
+            }
+            insertRsvp(conn, userId, eventId);
+            conn.commit();
+            return RsvpResult.SUCCESS;
+        } catch (SQLException e) {
+            conn.rollback();
+            throw e;
+        } finally {
+            conn.setAutoCommit(prevAuto);
+            conn.close();
+        }
+    }
+
+    /**
+     * Withdraws {@code userId}'s registration for {@code eventId} in one
+     * transaction: the RSVP row is deleted and {@code registered_count}
+     * decremented (never below zero) only when a row was actually removed.
+     */
+    public RsvpResult cancelRsvp(long userId, long eventId) throws SQLException {
+        Connection conn = dao.getConnection();
+        boolean prevAuto = conn.getAutoCommit();
+        try {
+            conn.setAutoCommit(false);
+            if (deleteRsvp(conn, userId, eventId) == 0) {
+                return RsvpResult.NOT_RSVP;
+            }
+            decrementRegistered(conn, eventId);
+            conn.commit();
+            return RsvpResult.SUCCESS;
+        } catch (SQLException e) {
+            conn.rollback();
+            throw e;
+        } finally {
+            conn.setAutoCommit(prevAuto);
+            conn.close();
+        }
+    }
+
+    /** The set of event ids the reader has registered for (for the home page). */
+    public Set<Long> findRsvpEventIds(long userId) throws SQLException {
+        String sql = "SELECT event_id FROM event_rsvps WHERE user_id = ?";
+        Set<Long> out = new HashSet<>();
+        try (Connection conn = dao.getConnection();
+             PreparedStatement stmt = conn.prepareStatement(sql)) {
+            stmt.setLong(1, userId);
+            try (ResultSet rs = stmt.executeQuery()) {
+                while (rs.next()) {
+                    out.add(rs.getLong("event_id"));
+                }
+            }
+        }
+        return out;
+    }
+
+    private boolean eventExists(Connection conn, long eventId) throws SQLException {
+        String sql = "SELECT 1 FROM events WHERE id = ? LIMIT 1";
+        try (PreparedStatement stmt = conn.prepareStatement(sql)) {
+            stmt.setLong(1, eventId);
+            try (ResultSet rs = stmt.executeQuery()) {
+                return rs.next();
+            }
+        }
+    }
+
+    private boolean rsvpExists(Connection conn, long userId, long eventId) throws SQLException {
+        String sql = "SELECT 1 FROM event_rsvps WHERE user_id = ? AND event_id = ? LIMIT 1";
+        try (PreparedStatement stmt = conn.prepareStatement(sql)) {
+            stmt.setLong(1, userId);
+            stmt.setLong(2, eventId);
+            try (ResultSet rs = stmt.executeQuery()) {
+                return rs.next();
+            }
+        }
+    }
+
+    private int incrementRegistered(Connection conn, long eventId) throws SQLException {
+        String sql = "UPDATE events SET registered_count = registered_count + 1 "
+                + "WHERE id = ? AND (capacity = 0 OR registered_count < capacity)";
+        try (PreparedStatement stmt = conn.prepareStatement(sql)) {
+            stmt.setLong(1, eventId);
+            return stmt.executeUpdate();
+        }
+    }
+
+    private void insertRsvp(Connection conn, long userId, long eventId) throws SQLException {
+        String sql = "INSERT INTO event_rsvps (user_id, event_id) VALUES (?, ?)";
+        try (PreparedStatement stmt = conn.prepareStatement(sql)) {
+            stmt.setLong(1, userId);
+            stmt.setLong(2, eventId);
+            stmt.executeUpdate();
+        }
+    }
+
+    private int deleteRsvp(Connection conn, long userId, long eventId) throws SQLException {
+        String sql = "DELETE FROM event_rsvps WHERE user_id = ? AND event_id = ?";
+        try (PreparedStatement stmt = conn.prepareStatement(sql)) {
+            stmt.setLong(1, userId);
+            stmt.setLong(2, eventId);
+            return stmt.executeUpdate();
+        }
+    }
+
+    private void decrementRegistered(Connection conn, long eventId) throws SQLException {
+        String sql = "UPDATE events SET registered_count = "
+                + "GREATEST(registered_count - 1, 0) WHERE id = ?";
+        try (PreparedStatement stmt = conn.prepareStatement(sql)) {
+            stmt.setLong(1, eventId);
+            stmt.executeUpdate();
+        }
     }
 }

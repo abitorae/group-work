@@ -642,3 +642,112 @@ html[data-radius="soft"] { --r-sm: 5px; --r-md: 9px; --r-lg: 14px; --r-btn: 6px;
 @media (max-width: 1023px) {
   .nav:not(.is-open) .nav__actions > .lang-toggle { display: inline-flex; }
 }
+
+/* ============================================================
+   Roadmap Should wave (items 6-10): holds, book detail, pagination,
+   facets, ISBN search and event RSVP. Additive only; reuses the
+   existing palette/type tokens and one card/button system.
+   ============================================================ */
+
+/* ISBN search sits under the main catalogue search */
+.isbn-form { margin-top: 10px; }
+
+/* facet filter controls above the catalogue grid */
+.facet-form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin: 14px 0 6px;
+  padding: 12px 14px;
+  border: 1px solid var(--card-line);
+  border-radius: var(--r-lg);
+  background: var(--card-bg);
+}
+.facet-form__label { font: 500 12px/1 var(--font-text); color: var(--muted); }
+.facet-form__select {
+  font: 400 14px/1 var(--font-text);
+  color: var(--ink);
+  background: #fff;
+  border: 1px solid var(--line-strong);
+  border-radius: 8px;
+  padding: 7px 9px;
+  min-width: 120px;
+}
+.facet-form__check {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font: 400 14px/1 var(--font-text);
+  color: var(--ink);
+}
+.facet-form .btn { margin-left: auto; }
+
+/* pagination bar */
+.pagination {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 14px 0 0;
+  font: 500 13px/1 var(--font-text);
+  color: var(--muted);
+}
+.pagination__link {
+  color: var(--accent);
+  text-decoration: none;
+  padding: 6px 10px;
+  border: 1px solid var(--line-strong);
+  border-radius: 999px;
+}
+.pagination__link:hover { background: var(--p-surface); }
+.pagination__link--disabled { color: var(--muted); opacity: .55; pointer-events: none; }
+.pagination__status { margin: 0 auto; font-variant-numeric: tabular-nums; }
+
+/* book detail */
+.book-detail__grid {
+  display: grid;
+  grid-template-columns: 160px minmax(0, 1fr);
+  gap: 24px;
+  align-items: start;
+}
+.book-detail__cover {
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  aspect-ratio: 2 / 3;
+  padding: 14px;
+  border-radius: var(--r-lg);
+  background: linear-gradient(180deg, var(--p-accent), var(--p-inv-bg));
+  color: var(--p-accent-ink);
+  box-shadow: var(--card-shadow);
+}
+.book-detail__cover-label { font: 500 11px/1 var(--font-mono); letter-spacing: .14em; text-transform: uppercase; opacity: .8; }
+.book-detail__meta {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 6px 16px;
+  margin: 18px 0;
+}
+.book-detail__meta dt { font: 500 12px/1.5 var(--font-text); color: var(--muted); }
+.book-detail__meta dd { margin: 0; font: 400 14px/1.5 var(--font-text); color: var(--ink); overflow-wrap: anywhere; }
+.book-detail__numbers { font-variant-numeric: tabular-nums; font-weight: 600; }
+.book-detail__actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 8px; }
+.book-detail__action { margin: 0; }
+.book-missing__searched { color: var(--muted); font: 400 14px/1.5 var(--font-mono); overflow-wrap: anywhere; }
+.book-missing__lead { color: var(--danger); font: 500 15px/1.5 var(--font-text); }
+
+/* event RSVP controls inside an event row */
+.event-item__rsvp { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 6px; }
+.event-item__count { font: 500 12px/1 var(--font-text); color: var(--muted); font-variant-numeric: tabular-nums; }
+.event-item__form { margin: 0; }
+
+@media (max-width: 640px) {
+  .book-detail__grid { grid-template-columns: 1fr; }
+  .book-detail__cover { max-width: 160px; }
+  .facet-form .btn { margin-left: 0; }
+  .facet-form__select { min-width: 0; flex: 1 1 140px; }
+}
+
+/* catalogue titles are now links to /book?id=... */
+a.catalogue-item__title { text-decoration: none; }
+a.catalogue-item__title:hover { color: var(--accent); text-decoration: underline; text-underline-offset: 3px; }

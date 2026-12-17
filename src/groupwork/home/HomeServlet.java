@@ -22,6 +22,7 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.time.format.DateTimeFormatter;
 import java.util.List;
+import java.util.Set;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -52,6 +53,8 @@ public class HomeServlet extends HttpServlet {
     private static final String LOANS_ROWS = "<!--LOANS_ROWS-->";
     private static final String EVENTS_ROWS = "<!--EVENTS_ROWS-->";
     private static final String SEARCH_Q = "<!--SEARCH_Q-->";
+    private static final String FACET_CONTROLS = "<!--FACET_CONTROLS-->";
+    private static final String PAGINATION = "<!--PAGINATION-->";
     private static final String USERNAME = "<!--USERNAME-->";
     private static final String NOTICE = "<!--NOTICE-->";
     /** Generic greeting shown when no session user is present (defensive; AuthFilter normally guarantees one). */
@@ -117,17 +120,29 @@ public class HomeServlet extends HttpServlet {
             query = "";
         }
 
+        // Roadmap item 8: pagination + facets. Clamp page/per_page in the DAO;
+        // the servlet just forwards the raw params.
+        int page = parseInt(req.getParameter("page"), 1);
+        int perPage = parseInt(req.getParameter("per_page"), CatalogDAO.DEFAULT_PER_PAGE);
+        String genre = req.getParameter("genre");
+        String author = req.getParameter("author");
+        boolean availableOnly = "1".equals(req.getParameter("available_only"));
+
         long userId = sessionUserId == null ? -1L : sessionUserId;
-        List<CatalogDAO.BookRecord> books;
+        CatalogDAO.SearchResult search;
         List<LoanDAO.LoanRecord> activeLoans;
         List<EventDAO.EventRecord> upcoming;
+        Set<Long> rsvpEventIds;
+        CatalogDAO.Facets facets;
         boolean eventsCached;
         try {
-            books = catalog.search(query);
+            search = catalog.search(query, genre, author, availableOnly, page, perPage);
+            facets = catalog.facets();
             activeLoans = userId < 0 ? List.of() : loans.findActiveByUserId(userId);
             UpcomingEvents eventResult = loadUpcomingEvents();
             upcoming = eventResult.events();
             eventsCached = eventResult.cached();
+            rsvpEventIds = userId < 0 ? Set.of() : events.findRsvpEventIds(userId);
         } catch (SQLException e) {
             throw new ServletException("Home page query failed", e);
         }
@@ -141,9 +156,11 @@ public class HomeServlet extends HttpServlet {
                 .replace(USERNAME, escape(displayName))
                 .replace(SEARCH_Q, escape(query))
                 .replace(NOTICE, renderNotice(req.getParameter("error"), req.getParameter("ok")))
-                .replace(CATALOGUE_ROWS, renderCatalogue(books, csrf))
+                .replace(FACET_CONTROLS, renderFacets(facets, query, genre, author, availableOnly))
+                .replace(CATALOGUE_ROWS, renderCatalogue(search.books(), csrf))
+                .replace(PAGINATION, renderPagination(search, query, genre, author, availableOnly))
                 .replace(LOANS_ROWS, renderLoans(activeLoans, csrf))
-                .replace(EVENTS_ROWS, renderEvents(upcoming));
+                .replace(EVENTS_ROWS, renderEvents(upcoming, userId, rsvpEventIds, csrf));
 
         resp.setContentType("text/html; charset=UTF-8");
         resp.setCharacterEncoding("UTF-8");
@@ -152,7 +169,8 @@ public class HomeServlet extends HttpServlet {
 
         LOG.info("home_render", kv("event", "home_render"),
                 kv("username", username), kv("client_ip", ClientIp.of(req)),
-                kv("query", query), kv("results", books.size()),
+                kv("query", query), kv("results", search.books().size()),
+                kv("page", search.page()), kv("total", search.total()),
                 kv("loans", activeLoans.size()), kv("events", upcoming.size()),
                 kv("events_cached", eventsCached));
     }
@@ -179,6 +197,15 @@ public class HomeServlet extends HttpServlet {
     }
 
     /**
+     * Clears the short-TTL events cache so an RSVP mutation is reflected on the
+     * next home render instead of waiting out the TTL. Called by
+     * {@link EventServlet} after a successful register/cancel.
+     */
+    static void invalidateEventsCache() {
+        cachedEvents = null;
+    }
+
+    /**
      * Reads the home template once at startup. Servlets are initialized by the
      * container before any request is dispatched, so the field needs no lazy
      * synchronization and the immutable string is safe to share.
@@ -202,7 +229,8 @@ public class HomeServlet extends HttpServlet {
         StringBuilder sb = new StringBuilder();
         for (CatalogDAO.BookRecord b : books) {
             sb.append("<li class=\"catalogue-item\">")
-              .append("<span class=\"catalogue-item__title\">").append(escape(b.title())).append("</span>")
+              .append("<a class=\"catalogue-item__title\" href=\"/book?id=").append(b.id())
+              .append("\">").append(escape(b.title())).append("</a>")
               .append("<span class=\"catalogue-item__meta\">")
               .append(escape(b.author()));
             if (b.callNumber() != null && !b.callNumber().isBlank()) {
@@ -274,6 +302,13 @@ public class HomeServlet extends HttpServlet {
                 case "not_on_loan" -> "loan_err_not_on_loan";
                 case "overdue" -> "loan_err_overdue";
                 case "already_renewed" -> "loan_err_already_renewed";
+                case "already_holding" -> "hold_err_already_holding";
+                case "queue_full" -> "hold_err_queue_full";
+                case "not_holding" -> "hold_err_not_holding";
+                case "rsvp_full" -> "rsvp_err_full";
+                case "event_not_found" -> "rsvp_err_not_found";
+                case "already_rsvp" -> "rsvp_err_already";
+                case "not_rsvp" -> "rsvp_err_not_rsvp";
                 case "invalid" -> "loan_err_invalid";
                 case "db" -> "msg_service_unavailable";
                 default -> null;
@@ -283,6 +318,10 @@ public class HomeServlet extends HttpServlet {
                 case "checkout" -> "loan_ok_checkout";
                 case "return" -> "loan_ok_return";
                 case "renew" -> "loan_ok_renew";
+                case "hold" -> "hold_ok";
+                case "release_hold" -> "hold_ok_release";
+                case "rsvp" -> "rsvp_ok";
+                case "cancel_rsvp" -> "rsvp_ok_cancel";
                 default -> null;
             };
         }
@@ -292,7 +331,8 @@ public class HomeServlet extends HttpServlet {
         return "<div class=\"home-notice\" role=\"status\" data-i18n=\"" + key + "\"></div>";
     }
 
-    private static String renderEvents(List<EventDAO.EventRecord> events) {
+    private static String renderEvents(List<EventDAO.EventRecord> events, long userId,
+                                       Set<Long> rsvpEventIds, String csrf) {
         if (events.isEmpty()) {
             return "<li class=\"home-empty\" data-i18n=\"home_events_empty\">No upcoming events</li>";
         }
@@ -306,9 +346,152 @@ public class HomeServlet extends HttpServlet {
             if (e.body() != null && !e.body().isBlank()) {
                 sb.append("<p class=\"event-item__body\">").append(escape(e.body())).append("</p>");
             }
-            sb.append("</li>");
+            sb.append("<span class=\"event-item__rsvp\">").append(renderRsvp(e, userId, rsvpEventIds, csrf))
+              .append("</span></li>");
         }
         return sb.toString();
+    }
+
+    /**
+     * Roadmap item 10: the register/cancel control and the "X of Y registered"
+     * count for one event row. A signed-out visitor sees the count only; a
+     * signed-in reader gets a CSRF-protected POST to {@code /event}. Capacity 0
+     * renders "open registration" instead of a count.
+     */
+    private static String renderRsvp(EventDAO.EventRecord e, long userId,
+                                     Set<Long> rsvpEventIds, String csrf) {
+        StringBuilder sb = new StringBuilder();
+        if (e.hasCapacity()) {
+            sb.append("<span class=\"event-item__count\"><span data-i18n=\"rsvp_registered\">已报名</span> ")
+              .append(e.registeredCount()).append(" / ").append(e.capacity()).append("</span>");
+        } else {
+            sb.append("<span class=\"event-item__count\" data-i18n=\"rsvp_open\">开放报名</span>");
+        }
+        if (userId < 0) {
+            return sb.toString();
+        }
+        boolean registered = rsvpEventIds.contains(e.id());
+        if (registered) {
+            sb.append(rsvpForm(csrf, "cancel_rsvp", e.id(), "rsvp_cancel", "取消报名"));
+        } else if (!e.isFull()) {
+            sb.append(rsvpForm(csrf, "rsvp", e.id(), "rsvp_btn", "报名"));
+        } else {
+            sb.append("<span class=\"catalogue-item__unavailable\" data-i18n=\"rsvp_err_full\">名额已满</span>");
+        }
+        return sb.toString();
+    }
+
+    /** A CSRF-protected POST form for an RSVP action. */
+    private static String rsvpForm(String csrf, String action, long eventId,
+                                   String i18nKey, String label) {
+        return "<form class=\"loan-item__form event-item__form\" method=\"post\" action=\"/event\">"
+                + "<input type=\"hidden\" name=\"csrf\" value=\"" + escape(csrf) + "\">"
+                + "<input type=\"hidden\" name=\"action\" value=\"" + action + "\">"
+                + "<input type=\"hidden\" name=\"event_id\" value=\"" + eventId + "\">"
+                + "<button type=\"submit\" class=\"loan-item__btn\" data-i18n=\""
+                + i18nKey + "\">" + label + "</button></form>";
+    }
+
+    /**
+     * Roadmap item 8: the facet filter controls (genre/author dropdowns and an
+     * "available only" checkbox) above the catalogue grid. Values come from the
+     * distinct {@code subject}/{@code author} values in the catalogue.
+     */
+    private static String renderFacets(CatalogDAO.Facets facets, String query,
+                                       String genre, String author, boolean availableOnly) {
+        StringBuilder sb = new StringBuilder();
+        sb.append("<form class=\"facet-form\" method=\"get\" action=\"/home.html\">")
+          .append("<input type=\"hidden\" name=\"q\" value=\"").append(escape(query)).append("\">")
+          .append("<label class=\"facet-form__label\" for=\"facet-genre\" data-i18n=\"facet_genre\">主题</label>")
+          .append("<select id=\"facet-genre\" name=\"genre\" class=\"facet-form__select\">")
+          .append("<option value=\"\" data-i18n=\"facet_all\">全部</option>");
+        for (String g : facets.genres()) {
+            sb.append("<option value=\"").append(escape(g)).append("\"")
+              .append(g.equals(genre) ? " selected" : "").append(">")
+              .append(escape(g)).append("</option>");
+        }
+        sb.append("</select>")
+          .append("<label class=\"facet-form__label\" for=\"facet-author\" data-i18n=\"facet_author\">著者</label>")
+          .append("<select id=\"facet-author\" name=\"author\" class=\"facet-form__select\">")
+          .append("<option value=\"\" data-i18n=\"facet_all\">全部</option>");
+        for (String a : facets.authors()) {
+            sb.append("<option value=\"").append(escape(a)).append("\"")
+              .append(a.equals(author) ? " selected" : "").append(">")
+              .append(escape(a)).append("</option>");
+        }
+        sb.append("</select>")
+          .append("<label class=\"facet-form__check\"><input type=\"checkbox\" name=\"available_only\" value=\"1\"")
+          .append(availableOnly ? " checked" : "")
+          .append("><span data-i18n=\"facet_available\">仅看可借</span></label>")
+          .append("<button class=\"btn btn--primary\" type=\"submit\" data-i18n=\"facet_apply\">筛选</button>")
+          .append("</form>");
+        return sb.toString();
+    }
+
+    /**
+     * Roadmap item 8: the prev/next + "page N of M" bar. Links preserve the
+     * current query and facets so paging does not drop the filter.
+     */
+    private static String renderPagination(CatalogDAO.SearchResult r, String query,
+                                           String genre, String author, boolean availableOnly) {
+        if (r.totalPages() <= 1) {
+            return "";
+        }
+        StringBuilder sb = new StringBuilder();
+        sb.append("<nav class=\"pagination\" aria-label=\"pagination\">");
+        if (r.hasPrevious()) {
+            sb.append("<a class=\"pagination__link\" href=\"/home.html?")
+              .append(pageQuery(query, genre, author, availableOnly, r.page() - 1))
+              .append("\" data-i18n=\"page_prev\">上一页</a>");
+        } else {
+            sb.append("<span class=\"pagination__link pagination__link--disabled\" data-i18n=\"page_prev\">上一页</span>");
+        }
+        sb.append("<span class=\"pagination__status\">")
+          .append(r.page()).append(" / ").append(r.totalPages())
+          .append("</span>");
+        if (r.hasNext()) {
+            sb.append("<a class=\"pagination__link\" href=\"/home.html?")
+              .append(pageQuery(query, genre, author, availableOnly, r.page() + 1))
+              .append("\" data-i18n=\"page_next\">下一页</a>");
+        } else {
+            sb.append("<span class=\"pagination__link pagination__link--disabled\" data-i18n=\"page_next\">下一页</span>");
+        }
+        sb.append("</nav>");
+        return sb.toString();
+    }
+
+    /** Builds the query string for a pagination link, preserving filters. */
+    private static String pageQuery(String query, String genre, String author,
+                                    boolean availableOnly, int page) {
+        StringBuilder sb = new StringBuilder();
+        sb.append("q=").append(urlEncode(query));
+        if (genre != null && !genre.isBlank()) {
+            sb.append("&genre=").append(urlEncode(genre));
+        }
+        if (author != null && !author.isBlank()) {
+            sb.append("&author=").append(urlEncode(author));
+        }
+        if (availableOnly) {
+            sb.append("&available_only=1");
+        }
+        sb.append("&page=").append(page);
+        return sb.toString();
+    }
+
+    private static String urlEncode(String value) {
+        return java.net.URLEncoder.encode(value == null ? "" : value,
+                java.nio.charset.StandardCharsets.UTF_8);
+    }
+
+    private static int parseInt(String raw, int fallback) {
+        if (raw == null) {
+            return fallback;
+        }
+        try {
+            return Integer.parseInt(raw.trim());
+        } catch (NumberFormatException e) {
+            return fallback;
+        }
     }
 
     /**
