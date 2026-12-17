@@ -79,6 +79,29 @@ jobs:
       - name: Run unit tests
         run: mvn -B -ntp -DfailIfNoTests=false test
 
+      # Persist the Surefire reports so a failing test job is diagnosable from
+      # an artifact instead of only the streaming step log (mirrors the Trivy
+      # report persistence added in c0d63fb). `if: always()` keeps the summary
+      # and upload running when the test step exits 1; the job still fails as
+      # before, and the report tells us which test/method actually failed.
+      - name: Print Surefire summary
+        if: always()
+        run: |
+          if [ -d target/surefire-reports ]; then
+            echo '--- Surefire summary ---'
+            cat target/surefire-reports/*.txt 2>/dev/null || true
+          else
+            echo 'No Surefire reports were produced (tests failed before reporting).'
+          fi
+
+      - name: Upload Surefire reports
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: surefire-reports
+          path: target/surefire-reports
+          if-no-files-found: warn
+
   build:
     runs-on: ubuntu-latest
 
