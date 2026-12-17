@@ -14,7 +14,9 @@
 #   2. The MariaDB image (Dockerfile.db) is now built in CI too, not just the app.
 #   3. `mvn test` runs the full test suite before any image is built.
 #   4. Trivy scans the app image (CRITICAL/HIGH, unfixed ignored) and emits a
-#      CycloneDX SBOM that is uploaded as a build artifact.
+#      CycloneDX SBOM that is uploaded as a build artifact. The vulnerability
+#      table is also written to a file, printed in the log, and uploaded as a
+#      `trivy-app-report` artifact so a failing gate is diagnosable.
 #   5. Every built image gets a git-SHA tag (`<image>:cache-<short-sha>`) in
 #      addition to `:latest`.
 
@@ -135,15 +137,42 @@ jobs:
       # Gate only on fixable CRITICAL/HIGH findings; ignore-unfixed keeps base
       # image CVEs without an available fix from blocking the pipeline. If this
       # proves noisy, narrow `severity` before contacting the maintainers.
+      #
+      # The gate has failed repeatedly and the exact finding could not be
+      # recovered from public data, so the report is now persisted instead of
+      # only streaming to the step log: the table is written to a file, printed
+      # in a dedicated step, and uploaded as an artifact. The follow-up steps
+      # use `if: always()` so the report survives the gate step failing
+      # (exit-code 1) and the job still fails as before.
       - name: Scan app image with Trivy
+        id: trivy
         uses: aquasecurity/trivy-action@v0.36.0
         with:
           scan-type: image
           image-ref: ${{ steps.meta.outputs.app_image }}:cache-${{ steps.meta.outputs.short_sha }}
           format: table
+          output: trivy-app-report.txt
           severity: CRITICAL,HIGH
           ignore-unfixed: 'true'
           exit-code: '1'
+
+      - name: Print Trivy findings
+        if: always()
+        run: |
+          if [ -f trivy-app-report.txt ]; then
+            echo '--- Trivy findings (CRITICAL/HIGH, fixable) ---'
+            cat trivy-app-report.txt
+          else
+            echo 'Trivy did not write a report (scan failed before producing output).'
+          fi
+
+      - name: Upload Trivy findings
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: trivy-app-report
+          path: trivy-app-report.txt
+          if-no-files-found: warn
 
       - name: Generate CycloneDX SBOM for app image
         uses: aquasecurity/trivy-action@v0.36.0

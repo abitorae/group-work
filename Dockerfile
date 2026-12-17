@@ -50,10 +50,15 @@ ENV CATALINA_BASE=/etc/tomcat10
 # the app connects to an external database via DB_URL.
 # netcat-openbsd provides `nc` so entrypoint.sh's WAIT_FOR_DB probe actually
 # runs (the image's default shell is dash, which has no /dev/tcp).
+# `apt-get upgrade` pulls the latest security fixes for every installed package
+# at build time, so fixable OS-package CVEs in the debian:trixie-slim base do
+# not trip the Trivy CRITICAL/HIGH gate (ignore-unfixed already skips CVEs with
+# no available fix).
 RUN apt-get update && apt-get install -y --no-install-recommends \
     openjdk-21-jre-headless \
     tomcat10 \
     netcat-openbsd \
+    && apt-get upgrade -y \
     && rm -rf /var/lib/apt/lists/*
 
 # Runtime dirs for Tomcat temp. conf/Catalina/localhost is where entrypoint.sh
