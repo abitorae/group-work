@@ -91,6 +91,8 @@
 
                         <button class="btn btn--primary" type="submit" data-i18n="btn_login">登录</button>
 
+                        <p class="auth-footer forgot"><a href="reset.html" data-i18n="footer_forgot">忘记密码？</a></p>
+
                         <p id="msg" class="msg" role="alert" aria-live="polite"></p>
                         <noscript>
                             <p class="noscript-note" role="status" data-i18n="noscript_login">本页面需要启用 JavaScript 才能显示登录提示信息。</p>
@@ -127,6 +129,9 @@
             }
         } else if (params.get('registered')) {
             msg.textContent = I18N.t('msg_registered_ok');
+            msg.classList.add('msg--success');
+        } else if (params.get('reset')) {
+            msg.textContent = I18N.t('msg_reset_ok');
             msg.classList.add('msg--success');
         } else if (params.get('auth')) {
             // Redirected here by AuthFilter because the session was missing/expired.

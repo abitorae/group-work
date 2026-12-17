@@ -87,6 +87,12 @@
                     </div>
 
                     <div class="auth-field">
+                        <label for="email" data-i18n="label_email">邮箱（用于找回密码）</label>
+                        <input type="email" id="email" name="email" maxlength="255"
+                               autocomplete="email">
+                    </div>
+
+                    <div class="auth-field">
                         <label for="password" data-i18n="label_password">密码</label>
                         <div class="pw">
                             <input type="password" id="password" name="password"
@@ -262,6 +268,7 @@
         weak:     'reg_err_weak',
         breached: 'reg_err_breached',
         match:    'reg_err_match',
+        email:    'reg_err_email',
         db:       'reg_err_db'
     };
     const params = new URLSearchParams(location.search);

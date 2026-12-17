@@ -85,6 +85,69 @@ transformation):
 
 `GET /register` redirects to `/register.html`.
 
+## POST /reset
+
+Starts a password reset (roadmap item 5). Given a username OR email, issues a
+single-use, 30-minute reset token and delivers the reset link.
+
+**Parameters**
+
+| Name         | Required | Notes |
+|--------------|----------|-------|
+| `identifier` | yes      | A username or email; matched against `users.username` OR `users.email`. |
+| `csrf`       | yes      | Session CSRF token, server-rendered into `web/reset.html`. |
+
+**Security**
+
+- Only the SHA-256 hash of the token is stored (`password_reset_tokens.token_hash`);
+  the raw token travels only in the reset link.
+- The response is identical whether or not the account exists
+  (`/reset.html?sent=1`), so this endpoint cannot enumerate readers. The
+  unknown-identifier branch still pays one BCrypt check to equalize timing.
+- **Delivery is config-gated and not implemented as SMTP.** When
+  `MAIL_SMTP_HOST` (env) or `mail.smtp.host` (system property) is unset, the
+  servlet logs the reset URL via structured `kv(...)` logging (dev mode) and
+  returns a generic message. Wiring a real sender behind `MailConfig.smtpHost()`
+  is the only change a deployment needs to actually deliver mail; no mail SDK
+  is added to `pom.xml`.
+
+**Success** — `302 Location: /reset.html?sent=1` (generic, always).
+
+**Failure** — `302 Location: /reset.html?error=<code>` with `empty` (blank
+identifier) or `db` (database outage).
+
+## POST /reset/confirm
+
+Completes a password reset. Verifies the token (exists, unexpired, unused),
+applies the same `PasswordPolicy` as register/login, stores the BCrypt hash,
+and marks the token single-use.
+
+**Parameters**
+
+| Name               | Required | Notes |
+|--------------------|----------|-------|
+| `token`            | yes      | The raw token from the reset link (`web/reset_confirm.html?token=...`). Hashed before lookup; never stored or queried raw. |
+| `password`         | yes      | Must satisfy the password policy. |
+| `confirm_password` | yes      | Must equal `password`. |
+| `csrf`             | yes      | Session CSRF token, server-rendered into `web/reset_confirm.html`. |
+
+**Success** — `302 Location: /index.html?reset=1` (login page shows
+`msg_reset_ok`).
+
+**Failure** — `302 Location: /reset_confirm.html?error=<code>`:
+
+| `error` code | Meaning |
+|--------------|---------|
+| `invalid`    | Token unknown, expired, or already used (one generic outcome). |
+| `weak`       | Password fails a generic policy rule. |
+| `breached`   | Password is on the breached-password blocklist. |
+| `match`      | `password` ≠ `confirm_password`. |
+| `db`         | Database error. |
+
+> Session invalidation: the repo keeps no session registry, so the servlet
+> cannot enumerate and invalidate every session for a user; the password change
+> is enforced on the next login.
+
 ## Notes
 
 - Both servlets set `request.setCharacterEncoding("UTF-8")` before reading

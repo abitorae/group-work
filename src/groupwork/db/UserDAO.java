@@ -70,16 +70,130 @@ public final class UserDAO {
     }
 
     /**
-     * Inserts a new user with the given password hash. A duplicate username
-     * surfaces as a {@link SQLException} with the database's duplicate-key
-     * error code, which the caller maps to the {@code dup} error.
+     * Inserts a new user with the given password hash and no email. Kept for
+     * existing callers; the registration path uses the email-aware overload.
      */
     public void insert(String username, String passwordHash) throws SQLException {
-        String sql = "INSERT INTO users (username, password) VALUES (?, ?)";
+        insert(username, passwordHash, null);
+    }
+
+    /**
+     * Inserts a new user with the given password hash and optional email. A
+     * duplicate username surfaces as a {@link SQLException} with the database's
+     * duplicate-key error code, which the caller maps to the {@code dup} error.
+     * A missing email is stored as {@code NULL}, so a future flow without email
+     * does not block registration.
+     */
+    public void insert(String username, String passwordHash, String email)
+            throws SQLException {
+        String sql = "INSERT INTO users (username, password, email) VALUES (?, ?, ?)";
         try (Connection conn = dao.getConnection();
              PreparedStatement stmt = conn.prepareStatement(sql)) {
             stmt.setString(1, username);
             stmt.setString(2, passwordHash);
+            stmt.setString(3, email);
+            stmt.executeUpdate();
+        }
+    }
+
+    /**
+     * A password-reset token row. Only the hash is stored, so this exposes no
+     * secret. {@link #expiresAt()} is compared against the caller's clock in
+     * the confirm servlet; {@link #usedAt()} marks single-use consumption.
+     */
+    public record PasswordResetToken(long id, long userId,
+                                     Instant expiresAt, Instant usedAt) {
+        /** True if the token has expired at the given instant. */
+        public boolean isExpired(Instant now) {
+            return !expiresAt.isAfter(now);
+        }
+
+        /** True if the token has already been consumed. */
+        public boolean isUsed() {
+            return usedAt != null;
+        }
+    }
+
+    /**
+     * Returns the user id matching a username OR email, or {@code null} when
+     * neither matches. The reset request accepts either identifier; a single
+     * lookup keeps the response timing close to constant and lets the caller
+     * answer with one generic message (no account-existence oracle).
+     */
+    public Long findIdByUsernameOrEmail(String identifier) throws SQLException {
+        String sql = "SELECT id FROM users WHERE username = ? OR email = ? LIMIT 1";
+        try (Connection conn = dao.getConnection();
+             PreparedStatement stmt = conn.prepareStatement(sql)) {
+            stmt.setString(1, identifier);
+            stmt.setString(2, identifier);
+            try (ResultSet rs = stmt.executeQuery()) {
+                return rs.next() ? rs.getLong("id") : null;
+            }
+        }
+    }
+
+    /** Stores a hashed reset token with its expiry. Only the hash is persisted. */
+    public void createPasswordResetToken(long userId, String tokenHash,
+                                         Instant expiresAt) throws SQLException {
+        String sql = "INSERT INTO password_reset_tokens "
+                + "(user_id, token_hash, expires_at) VALUES (?, ?, ?)";
+        try (Connection conn = dao.getConnection();
+             PreparedStatement stmt = conn.prepareStatement(sql)) {
+            stmt.setLong(1, userId);
+            stmt.setString(2, tokenHash);
+            stmt.setTimestamp(3, Timestamp.from(expiresAt));
+            stmt.executeUpdate();
+        }
+    }
+
+    /**
+     * Returns the reset-token row for a token hash, or {@code null} when the
+     * hash does not exist. Expiry/use checks are applied by the caller so the
+     * DB does not depend on the JVM clock.
+     */
+    public PasswordResetToken findByTokenHash(String tokenHash) throws SQLException {
+        String sql = "SELECT id, user_id, expires_at, used_at "
+                + "FROM password_reset_tokens WHERE token_hash = ?";
+        try (Connection conn = dao.getConnection();
+             PreparedStatement stmt = conn.prepareStatement(sql)) {
+            stmt.setString(1, tokenHash);
+            try (ResultSet rs = stmt.executeQuery()) {
+                if (!rs.next()) {
+                    return null;
+                }
+                Timestamp expires = rs.getTimestamp("expires_at");
+                Timestamp used = rs.getTimestamp("used_at");
+                return new PasswordResetToken(
+                        rs.getLong("id"),
+                        rs.getLong("user_id"),
+                        expires == null ? Instant.EPOCH : expires.toInstant(),
+                        used == null ? null : used.toInstant());
+            }
+        }
+    }
+
+    /**
+     * Marks a token consumed. The {@code used_at IS NULL} guard makes the
+     * single-use rule atomic under a concurrent confirm: a second request
+     * cannot consume the same token twice.
+     */
+    public void markPasswordResetTokenUsed(long tokenId) throws SQLException {
+        String sql = "UPDATE password_reset_tokens SET used_at = NOW() "
+                + "WHERE id = ? AND used_at IS NULL";
+        try (Connection conn = dao.getConnection();
+             PreparedStatement stmt = conn.prepareStatement(sql)) {
+            stmt.setLong(1, tokenId);
+            stmt.executeUpdate();
+        }
+    }
+
+    /** Replaces a user's password hash (used by the reset confirm flow). */
+    public void updatePassword(long userId, String newHash) throws SQLException {
+        String sql = "UPDATE users SET password = ? WHERE id = ?";
+        try (Connection conn = dao.getConnection();
+             PreparedStatement stmt = conn.prepareStatement(sql)) {
+            stmt.setString(1, newHash);
+            stmt.setLong(2, userId);
             stmt.executeUpdate();
         }
     }

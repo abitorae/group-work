@@ -534,6 +534,41 @@ html[data-radius="soft"] { --r-sm: 5px; --r-md: 9px; --r-lg: 14px; --r-btn: 6px;
   border-radius: var(--r-sm);
 }
 
+/* loan lifecycle (roadmap 1-4): overdue state, actions, one-shot notice */
+.loan-item--overdue { border-color: var(--danger); }
+.loan-item__overdue { color: var(--danger); font-weight: 600; }
+.loan-item__actions, .catalogue-item .loan-item__form {
+  display: flex;
+  gap: 8px;
+  margin-top: 4px;
+  align-items: center;
+}
+.loan-item__form { margin: 0; }
+.loan-item__btn {
+  appearance: none;
+  min-height: 32px;
+  padding: 0 12px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-btn);
+  background: var(--card-bg);
+  color: var(--ink);
+  font: 500 13px/1 var(--font-text);
+  cursor: pointer;
+}
+.loan-item__btn:hover { background: var(--p-surface); }
+.catalogue-item__unavailable { color: var(--muted); font-size: 12px; }
+.home-notice {
+  margin: 0 0 16px;
+  padding: 12px 14px;
+  border: 1px solid var(--card-line);
+  border-left: 3px solid var(--accent);
+  border-radius: var(--r-sm);
+  background: var(--card-bg);
+  color: var(--ink);
+  font-size: 13px;
+  line-height: 1.5;
+}
+
 /* ---------------------------------------------------------------- language switch
    A small 中文/EN pill in the nav, next to the account label. The active language
    is filled with the accent colour; the inactive one stays muted. WCAG AA holds in

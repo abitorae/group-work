@@ -1,0 +1,97 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-type="software" data-radius="soft" data-buttons="solid" data-motion>
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+    <title data-i18n="title_reset">重置密码 · 校园图书馆</title>
+    <meta name="description" content="通过用户名或邮箱重置校园图书馆读者账户的密码。">
+    <meta name="site-kind" content="software">
+    <meta name="page-type" content="software">
+    <meta name="theme-color" content="#f3ede0">
+    <link rel="icon" type="image/x-icon" href="/favicon.ico">
+    <link rel="stylesheet" href="/assets/system.css">
+    <link rel="stylesheet" href="/assets/motion.css">
+    <link rel="stylesheet" href="/css/main.css">
+    <script>document.documentElement.classList.add('m-enter');setTimeout(()=>document.documentElement.classList.add('m-enter-done'),700)</script>
+</head>
+<body>
+<header class="nav">
+    <div class="wrap nav__bar">
+        <a class="skip-link" href="#main" data-i18n="skip">跳到主要内容</a>
+        <a class="nav__logo" href="/index.html">
+            <svg class="brand-mark" viewBox="0 0 32 32" fill="currentColor" aria-hidden="true" focusable="false">
+                <path d="M14.6 7.4C12.2 5.5 8.3 4.6 4 4.9v18.9c4.2-.3 8.1.5 10.6 2.3V7.4Z"></path>
+                <path d="M17.4 7.4C19.8 5.5 23.7 4.6 28 4.9v18.9c-4.2-.3-8.1.5-10.6 2.3V7.4Z"></path>
+                <rect x="3" y="27" width="26" height="1.6" rx=".8"></rect>
+            </svg><span data-i18n="brand">校园图书馆</span>
+        </a>
+        <div class="nav__actions">
+            <span class="nav-label" data-i18n="nav_staff">读者登录</span>
+            <div class="lang-toggle" role="group" aria-label="语言 / Language" data-i18n-attr="aria-label:lang_group">
+                <button type="button" class="lang-toggle__btn" data-lang-toggle="zh" aria-pressed="true" lang="zh-CN">中文</button>
+                <button type="button" class="lang-toggle__btn" data-lang-toggle="en" aria-pressed="false" lang="en">EN</button>
+            </div>
+        </div>
+    </div>
+</header>
+
+<main id="main">
+    <section class="hero hero--auth" id="auth-main" data-enter aria-labelledby="auth-title">
+        <div class="wrap">
+            <div class="hero-text auth-split">
+                <div class="hero-copy">
+                    <p class="hero-kicker" data-i18n="reset_kicker">校园图书馆 · 密码重置</p>
+                    <h1 id="auth-title" class="hero-title" data-i18n="reset_hero_title">重置您的密码</h1>
+                    <p class="hero-lead" data-i18n="reset_hero_lead">输入注册时使用的用户名或邮箱，我们会向您的邮箱发送一条重置链接。</p>
+                </div>
+
+                <div class="auth-card">
+                    <p class="card-kicker" data-i18n="reset_card_kicker">密码重置</p>
+                    <h2 class="auth-title" data-i18n="reset_title">找回密码</h2>
+
+                    <form action="/reset" method="post">
+                        <input type="hidden" name="csrf" value="<!--CSRF-->">
+                        <div class="auth-field">
+                            <label for="identifier" data-i18n="label_identifier">用户名或邮箱</label>
+                            <input id="identifier" name="identifier" autocomplete="username" required>
+                        </div>
+
+                        <button class="btn btn--primary" type="submit" data-i18n="btn_reset_request">发送重置链接</button>
+
+                        <p id="msg" class="msg" role="alert" aria-live="polite"></p>
+                        <p class="auth-footer"><a href="index.html" data-i18n="footer_back_login">返回登录</a></p>
+                    </form>
+                </div>
+            </div>
+        </div>
+    </section>
+</main>
+
+<script type="module" src="/assets/motion.js"></script>
+<script src="/assets/i18n.js"></script>
+<script>
+(function () {
+    'use strict';
+    const params = new URLSearchParams(location.search);
+    const msg = document.getElementById('msg');
+
+    function render() {
+        if (params.get('error')) {
+            // 'db' means the servlet could not reach the database.
+            msg.textContent = params.get('error') === 'db'
+                ? I18N.t('reset_err_db')
+                : I18N.t('reset_err_empty');
+            msg.classList.remove('msg--success');
+        } else if (params.get('sent')) {
+            // Generic message: never reveals whether the account exists.
+            msg.textContent = I18N.t('reset_sent');
+            msg.classList.add('msg--success');
+        }
+    }
+
+    render();
+    document.addEventListener('langchange', render);
+})();
+</script>
+</body>
+</html>

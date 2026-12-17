@@ -23,6 +23,16 @@ public class RegisterServlet extends HttpServlet {
 
     /** users.username is VARCHAR(64). */
     private static final int MAX_USERNAME_LENGTH = 64;
+    /** users.email is VARCHAR(255). */
+    private static final int MAX_EMAIL_LENGTH = 255;
+    /**
+     * A simple, deliberately permissive syntactic email check: something,
+     * an '@', something, a dot and a TLD-ish tail, with no whitespace. The
+     * authoritative delivery flow is the reset link itself; this only rejects
+     * obviously malformed input at registration time.
+     */
+    private static final java.util.regex.Pattern EMAIL_PATTERN =
+            java.util.regex.Pattern.compile("^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$");
     /** MySQL/MariaDB "Duplicate entry" error code, raised by uq_users_username. */
     private static final int ERR_DUP_ENTRY = 1062;
 
@@ -58,6 +68,11 @@ public class RegisterServlet extends HttpServlet {
         username = username == null ? "" : username.trim();
         String password = req.getParameter("password");
         String confirm = req.getParameter("confirm_password");
+        // Email is optional (a future flow may not collect it), but when it IS
+        // present it must be a plausible address and fit the column, because it
+        // is the only delivery channel for a password reset.
+        String email = req.getParameter("email");
+        email = email == null ? "" : email.trim();
 
         if (username.isEmpty() || password == null || password.isEmpty()) {
             redirectBack(resp, req, "empty", username);
@@ -65,6 +80,11 @@ public class RegisterServlet extends HttpServlet {
         }
         if (username.length() > MAX_USERNAME_LENGTH) {
             redirectBack(resp, req, "invalid", username);
+            return;
+        }
+        if (!email.isEmpty() && (email.length() > MAX_EMAIL_LENGTH
+                || !EMAIL_PATTERN.matcher(email).matches())) {
+            redirectBack(resp, req, "email", username);
             return;
         }
         String policyError = PasswordPolicy.validate(password);
@@ -79,8 +99,9 @@ public class RegisterServlet extends HttpServlet {
 
         try {
             // Hashing happens here (single source of truth), so plaintext never
-            // reaches the database.
-            users.insert(username, PasswordPolicy.hash(password));
+            // reaches the database. Email is stored as NULL when not provided.
+            users.insert(username, PasswordPolicy.hash(password),
+                    email.isEmpty() ? null : email);
         } catch (SQLException e) {
             if (e.getErrorCode() == ERR_DUP_ENTRY) {
                 // Unique index uq_users_username rejected the insert. Checking by INSERT

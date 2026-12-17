@@ -36,14 +36,16 @@ import java.util.Map;
  * running for these requests (the rate limiter only throttles POST
  * {@code /login} and {@code /register}).</p>
  */
-@WebServlet(urlPatterns = {"/index.html", "/register.html"})
+@WebServlet(urlPatterns = {"/index.html", "/register.html", "/reset.html", "/reset_confirm.html"})
 public class CsrfTokenPageServlet extends HttpServlet {
 
     /** Marker replaced with the per-session token in both page shells. */
     static final String CSRF_MARKER = "<!--CSRF-->";
 
-    /** The two mapped page shells, loaded once in {@link #init()}. */
-    private static final String[] PAGES = {"/index.html", "/register.html"};
+    /** The mapped page shells, loaded once in {@link #init()}. */
+    private static final String[] PAGES = {
+            "/index.html", "/register.html", "/reset.html", "/reset_confirm.html"
+    };
 
     /** Per-path templates, read once in init() and immutable thereafter. */
     private Map<String, String> templates;

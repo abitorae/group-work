@@ -67,6 +67,7 @@ class RegisterServletTest {
     @Test
     void validRegistrationRedirectsToIndexAndStoresAHashNotThePlaintext() throws Exception {
         when(req.getParameter("username")).thenReturn("alice");
+        when(req.getParameter("email")).thenReturn("alice@example.com");
         when(req.getParameter("password")).thenReturn(PASSWORD);
         when(req.getParameter("confirm_password")).thenReturn(PASSWORD);
 
@@ -74,9 +75,35 @@ class RegisterServletTest {
 
         verify(resp).sendRedirect("/index.html?registered=1");
         ArgumentCaptor<String> hash = ArgumentCaptor.forClass(String.class);
-        verify(users).insert(eq("alice"), hash.capture());
+        verify(users).insert(eq("alice"), hash.capture(), eq("alice@example.com"));
         assertNotEquals(PASSWORD, hash.getValue());
         assertTrue(PasswordPolicy.isBcryptHash(hash.getValue()));
+    }
+
+    @Test
+    void missingEmailRegistersWithNullEmail() throws Exception {
+        when(req.getParameter("username")).thenReturn("alice");
+        when(req.getParameter("password")).thenReturn(PASSWORD);
+        when(req.getParameter("confirm_password")).thenReturn(PASSWORD);
+
+        servlet.doPost(req, resp);
+
+        verify(resp).sendRedirect("/index.html?registered=1");
+        verify(users).insert(eq("alice"), org.mockito.ArgumentMatchers.anyString(),
+                org.mockito.ArgumentMatchers.isNull());
+    }
+
+    @Test
+    void malformedEmailIsRejectedBeforeAnyInsert() throws Exception {
+        when(req.getParameter("username")).thenReturn("alice");
+        when(req.getParameter("email")).thenReturn("not-an-email");
+        when(req.getParameter("password")).thenReturn(PASSWORD);
+        when(req.getParameter("confirm_password")).thenReturn(PASSWORD);
+
+        servlet.doPost(req, resp);
+
+        verify(resp).sendRedirect("/register.html?error=email&user=alice");
+        verify(users, never()).insert(anyString(), anyString(), anyString());
     }
 
     /* ---- risky branches ------------------------------------------------ */
@@ -84,11 +111,12 @@ class RegisterServletTest {
     @Test
     void duplicateUsernameRedirectsWithDupError() throws Exception {
         when(req.getParameter("username")).thenReturn("alice");
+        when(req.getParameter("email")).thenReturn("alice@example.com");
         when(req.getParameter("password")).thenReturn(PASSWORD);
         when(req.getParameter("confirm_password")).thenReturn(PASSWORD);
         SQLException duplicate = mock(SQLException.class);
         when(duplicate.getErrorCode()).thenReturn(ERR_DUP_ENTRY);
-        doThrow(duplicate).when(users).insert(anyString(), anyString());
+        doThrow(duplicate).when(users).insert(anyString(), anyString(), anyString());
 
         servlet.doPost(req, resp);
 
@@ -104,7 +132,7 @@ class RegisterServletTest {
         servlet.doPost(req, resp);
 
         verify(resp).sendRedirect("/register.html?error=empty&user=alice");
-        verify(users, never()).insert(anyString(), anyString());
+        verify(users, never()).insert(anyString(), anyString(), anyString());
     }
 
     @Test
@@ -117,7 +145,7 @@ class RegisterServletTest {
         servlet.doPost(req, resp);
 
         verify(resp).sendRedirect("/register.html?error=weak&user=alice");
-        verify(users, never()).insert(anyString(), anyString());
+        verify(users, never()).insert(anyString(), anyString(), anyString());
     }
 
     @Test
@@ -129,6 +157,6 @@ class RegisterServletTest {
         servlet.doPost(req, resp);
 
         verify(resp).sendRedirect("/register.html?error=match&user=alice");
-        verify(users, never()).insert(anyString(), anyString());
+        verify(users, never()).insert(anyString(), anyString(), anyString());
     }
 }

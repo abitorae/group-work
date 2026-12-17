@@ -233,6 +233,45 @@ pure unit tests do not.
 ghcr.io/abitorae/group-work:latest
 ```
 
+## Feature roadmap
+
+> What the portal does today and its single biggest gap: the `loans` table is **read-only** in code — `LoanDAO` only queries, never inserts or updates — so the portal displays loans it can never create, return, or renew, and the UI copy already promises renewal.
+
+**MUST (the portal cannot circulate books yet)**
+
+1. **Checkout flow.** A reader sees available copies but has no way to borrow; loan rows only come from the schema seed. New `CheckoutServlet`, `LoanDAO` insert with `due_date` and an active-loan guard, decrement `books.available_count`, home-page rows, i18n keys. Medium.
+2. **Return flow.** `returned_at` exists but nothing sets it, so availability never recovers. `LoanDAO` update plus a return servlet, increment `available_count`. Small-medium, depends on 1.
+3. **Renewal.** The UI already promises it but no code exists. `LoanDAO` due-date update with a not-overdue and once-only guard. Small, depends on 1.
+4. **Overdue handling.** `due_date` is displayed but never evaluated; an overdue loan shows no state and renewal is not blocked. Small, depends on 1.
+5. **Password reset via email.** `users.email` is never collected and there is no recovery path. Register email field, a reset servlet with a token, and an SMTP dependency. Medium, shares email infra with 11.
+
+**SHOULD**
+
+6. **Holds/reservations for out-of-stock titles.** New `holds` table and `HoldDAO`. Large, depends on 1.
+7. **Book detail page** with cover, ISBN, and holdings. New `BookServlet` plus book page, `CatalogDAO` lookup, `cover_url` column. Medium.
+8. **Search pagination and subject facets**; the current search is limited to 50 rows with no offset. Medium.
+9. **ISBN exact lookup**; the unique `isbn` column is seeded but never matched by search. Small.
+10. **Event RSVP with capacity.** New `event_registrations` table and `capacity` column. Medium.
+11. **Notification channel**, in-app first and email later. New `notifications` table and home-page badge. Medium to large, depends on 4, 6, 10.
+12. **Admin/staff console** to add books, create events, and process returns, plus a staff-action audit log. The currently unused `role` column is its natural consumer. Large, depends on 1 and 2.
+13. **Health/readiness endpoint** for the app, since `podman kube play` drops Kubernetes probes. Small.
+14. **Content-Security-Policy header**, blocked today only by inline scripts that should move to external files. Medium.
+15. **Session hardening**: explicit timeout, absolute cap, and Secure flag at the TLS terminator. Small.
+16. **Load test** for the class-time burst profile against the 25-connection pool. Small.
+
+**NICE TO HAVE**
+
+17. **TOTP two-factor auth** for staff, once the admin console exists. Medium, depends on 12.
+18. **Reading history** derived from returned loans. Small, depends on 2.
+19. **Profile page** that gives the dead `display_name` and `email` columns a consumer. Small-medium, depends on 5.
+20. **Metrics endpoint and structured log shipping** so ops can see pool exhaustion and burst latency. Medium, depends on 13.
+
+**Rejected (one line each):** a REST/JSON API layer (ADR 0002 rejects frameworks at this scale; no external consumer); an English i18n toggle (already complete in `web/assets/i18n.js`); a full-text search engine such as Elasticsearch (indexed LIKE plus pagination is sufficient at this scale); fines/fees (no billing channel in this repo); external cover-image APIs (a `cover_url` column populated via the admin console is simpler); the Secure cookie flag (intentionally off for the plain-HTTP dev toolchain, documented in `web/META-INF/context.xml`).
+
+**Contradiction note:** an earlier audit claimed the unused `role` column was removed, but `db/schema.sql` still declares it; item 12 is its natural consumer, or it should be dropped in a migration. Verified against the current `db/schema.sql`: the `role` column is still present.
+
+**References:** circulation and OPAC behavior follow the Koha circulation and OPAC manual; authentication and session hardening follow the OWASP authentication and session-management cheat sheets.
+
 ## Notes / known gaps
 
 - Passwords are stored as **BCrypt** hashes (`cost=10`); plaintext rows left by older builds are transparently upgraded on the first successful login.

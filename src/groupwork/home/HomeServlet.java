@@ -1,6 +1,7 @@
 package groupwork.home;
 
 import groupwork.auth.ClientIp;
+import groupwork.auth.Csrf;
 import groupwork.db.CatalogDAO;
 import groupwork.db.EventDAO;
 import groupwork.db.LoanDAO;
@@ -18,6 +19,7 @@ import java.nio.charset.StandardCharsets;
 import java.sql.SQLException;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.LocalDate;
 import java.time.format.DateTimeFormatter;
 import java.util.List;
 
@@ -51,6 +53,7 @@ public class HomeServlet extends HttpServlet {
     private static final String EVENTS_ROWS = "<!--EVENTS_ROWS-->";
     private static final String SEARCH_Q = "<!--SEARCH_Q-->";
     private static final String USERNAME = "<!--USERNAME-->";
+    private static final String NOTICE = "<!--NOTICE-->";
     /** Generic greeting shown when no session user is present (defensive; AuthFilter normally guarantees one). */
     private static final String GUEST_GREETING = "读者";
 
@@ -131,11 +134,15 @@ public class HomeServlet extends HttpServlet {
 
         // Server-render the identity from the session (never from a query param).
         String displayName = username == null ? GUEST_GREETING : username;
+        // Loan-action forms post back to /loan and must carry the session's
+        // synchronizer token; ensure one exists for this render.
+        String csrf = Csrf.ensureToken(req);
         String html = template
                 .replace(USERNAME, escape(displayName))
                 .replace(SEARCH_Q, escape(query))
-                .replace(CATALOGUE_ROWS, renderCatalogue(books))
-                .replace(LOANS_ROWS, renderLoans(activeLoans))
+                .replace(NOTICE, renderNotice(req.getParameter("error"), req.getParameter("ok")))
+                .replace(CATALOGUE_ROWS, renderCatalogue(books, csrf))
+                .replace(LOANS_ROWS, renderLoans(activeLoans, csrf))
                 .replace(EVENTS_ROWS, renderEvents(upcoming));
 
         resp.setContentType("text/html; charset=UTF-8");
@@ -188,7 +195,7 @@ public class HomeServlet extends HttpServlet {
         }
     }
 
-    private static String renderCatalogue(List<CatalogDAO.BookRecord> books) {
+    static String renderCatalogue(List<CatalogDAO.BookRecord> books, String csrf) {
         if (books.isEmpty()) {
             return "<li class=\"home-empty\" data-i18n=\"home_search_empty\">No matching holdings</li>";
         }
@@ -203,24 +210,86 @@ public class HomeServlet extends HttpServlet {
             }
             sb.append(" · <span data-i18n=\"home_available\">可借</span> ")
               .append(b.availableCount())
-              .append("</span></li>");
+              .append("</span>");
+            if (b.availableCount() > 0) {
+                sb.append(loanForm(csrf, "checkout", b.id(), "home_borrow", "借阅"));
+            } else {
+                sb.append("<span class=\"catalogue-item__unavailable\" data-i18n=\"home_unavailable\">不可借</span>");
+            }
+            sb.append("</li>");
         }
         return sb.toString();
     }
 
-    private static String renderLoans(List<LoanDAO.LoanRecord> loans) {
+    static String renderLoans(List<LoanDAO.LoanRecord> loans, String csrf) {
         if (loans.isEmpty()) {
             return "<li class=\"home-empty\" data-i18n=\"home_loans_empty\">No active loans</li>";
         }
+        LocalDate today = LocalDate.now();
         StringBuilder sb = new StringBuilder();
         for (LoanDAO.LoanRecord l : loans) {
-            sb.append("<li class=\"loan-item\">")
+            boolean overdue = l.isOverdue(today);
+            sb.append("<li class=\"loan-item").append(overdue ? " loan-item--overdue" : "").append("\">")
               .append("<span class=\"loan-item__title\">").append(escape(l.bookTitle())).append("</span>")
               .append("<span class=\"loan-item__due\"><span data-i18n=\"home_due\">到期</span> ")
-              .append(l.dueDate() == null ? "" : escape(l.dueDate().format(DAY)))
-              .append("</span></li>");
+              .append(l.dueDate() == null ? "" : escape(l.dueDate().format(DAY)));
+            if (overdue) {
+                sb.append(" <span class=\"loan-item__overdue\" data-i18n=\"home_overdue\">已逾期</span>");
+            }
+            sb.append("</span>")
+              .append("<span class=\"loan-item__actions\">")
+              .append(loanForm(csrf, "return", l.bookId(), "home_return", "归还"));
+            if (!overdue && !l.renewed()) {
+                sb.append(loanForm(csrf, "renew", l.bookId(), "home_renew", "续借"));
+            }
+            sb.append("</span></li>");
         }
         return sb.toString();
+    }
+
+    /** A CSRF-protected POST form for a loan action (checkout/return/renew). */
+    private static String loanForm(String csrf, String action, long bookId,
+                                   String i18nKey, String label) {
+        return "<form class=\"loan-item__form\" method=\"post\" action=\"/loan\">"
+                + "<input type=\"hidden\" name=\"csrf\" value=\"" + escape(csrf) + "\">"
+                + "<input type=\"hidden\" name=\"action\" value=\"" + action + "\">"
+                + "<input type=\"hidden\" name=\"book_id\" value=\"" + bookId + "\">"
+                + "<button type=\"submit\" class=\"loan-item__btn\" data-i18n=\""
+                + i18nKey + "\">" + label + "</button></form>";
+    }
+
+    /**
+     * Renders the one-shot notice banner after a loan action. Maps the
+     * {@code error}/{@code ok} query codes to i18n keys; the banner text is
+     * swapped by i18n.js at load. Returns an empty string when there is nothing
+     * to show.
+     */
+    private static String renderNotice(String error, String ok) {
+        String key = null;
+        if (error != null && !error.isBlank()) {
+            key = switch (error) {
+                case "already_active" -> "loan_err_already_active";
+                case "no_availability" -> "loan_err_no_availability";
+                case "not_found" -> "loan_err_not_found";
+                case "not_on_loan" -> "loan_err_not_on_loan";
+                case "overdue" -> "loan_err_overdue";
+                case "already_renewed" -> "loan_err_already_renewed";
+                case "invalid" -> "loan_err_invalid";
+                case "db" -> "msg_service_unavailable";
+                default -> null;
+            };
+        } else if (ok != null && !ok.isBlank()) {
+            key = switch (ok) {
+                case "checkout" -> "loan_ok_checkout";
+                case "return" -> "loan_ok_return";
+                case "renew" -> "loan_ok_renew";
+                default -> null;
+            };
+        }
+        if (key == null) {
+            return "";
+        }
+        return "<div class=\"home-notice\" role=\"status\" data-i18n=\"" + key + "\"></div>";
     }
 
     private static String renderEvents(List<EventDAO.EventRecord> events) {

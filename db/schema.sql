@@ -140,3 +140,30 @@ WHERE NOT EXISTS (SELECT 1 FROM events);
 -- no-op there; these ALTERs add the columns on every start.
 ALTER TABLE users ADD COLUMN IF NOT EXISTS failed_attempts INT NOT NULL DEFAULT 0;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS locked_until DATETIME NULL;
+
+-- Loan-lifecycle migration (roadmap 1-4): a reader may renew each loan at most
+-- once. The renewed flag is additive and defaulted so existing rows stay valid;
+-- the IF NOT EXISTS guard makes this re-run safe via the init-file mechanism.
+ALTER TABLE loans ADD COLUMN IF NOT EXISTS renewed TINYINT NOT NULL DEFAULT 0;
+
+-- ============================================================================
+-- Password-reset tokens (roadmap item 5).
+-- Additive and idempotent, matching the style of the tables above. Only the
+-- SHA-256 hash of a reset token is ever stored here; the raw token travels to
+-- the reader in the reset link and is never persisted. A row is single-use
+-- (used_at set on confirm) and time-limited (expires_at, 30 minutes).
+-- ============================================================================
+CREATE TABLE IF NOT EXISTS password_reset_tokens (
+    id         INT UNSIGNED NOT NULL AUTO_INCREMENT,
+    user_id    INT UNSIGNED NOT NULL,
+    -- SHA-256 hex digest of the raw token (64 chars). Never the raw token.
+    token_hash CHAR(64)     NOT NULL,
+    expires_at DATETIME     NOT NULL,
+    used_at    DATETIME     NULL,
+    created_at TIMESTAMP    NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (id),
+    -- One row per issued token; a leaked/duplicated row cannot be reused.
+    UNIQUE KEY uq_pwreset_token (token_hash),
+    KEY idx_pwreset_user (user_id),
+    CONSTRAINT fk_pwreset_user FOREIGN KEY (user_id) REFERENCES users (id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;

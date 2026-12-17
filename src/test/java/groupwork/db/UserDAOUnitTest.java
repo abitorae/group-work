@@ -39,7 +39,7 @@ class UserDAOUnitTest {
             "SELECT id, password, failed_attempts, locked_until "
                     + "FROM users WHERE username = ?";
     private static final String SQL_INSERT =
-            "INSERT INTO users (username, password) VALUES (?, ?)";
+            "INSERT INTO users (username, password, email) VALUES (?, ?, ?)";
     private static final String SQL_RESET =
             "UPDATE users SET failed_attempts = 0, locked_until = NULL WHERE id = ?";
     private static final String SQL_FAIL =
@@ -121,6 +121,22 @@ class UserDAOUnitTest {
         org.junit.jupiter.api.Assertions.assertEquals(SQL_INSERT, sql.getValue());
         verify(statement).setString(1, "alice");
         verify(statement).setString(2, "$2a$10$hash");
+        verify(statement).setString(3, null);
+        verify(statement).executeUpdate();
+    }
+
+    @Test
+    void insertStoresTheEmailWhenProvided() throws SQLException {
+        when(connection.prepareStatement(anyString())).thenReturn(statement);
+
+        userDAO.insert("alice", "$2a$10$hash", "alice@example.com");
+
+        ArgumentCaptor<String> sql = ArgumentCaptor.forClass(String.class);
+        verify(connection).prepareStatement(sql.capture());
+        org.junit.jupiter.api.Assertions.assertEquals(SQL_INSERT, sql.getValue());
+        verify(statement).setString(1, "alice");
+        verify(statement).setString(2, "$2a$10$hash");
+        verify(statement).setString(3, "alice@example.com");
         verify(statement).executeUpdate();
     }
 

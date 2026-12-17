@@ -18,7 +18,7 @@ import java.util.Base64;
  * <p>The comparison uses {@link MessageDigest#isEqual} so a timing side channel
  * cannot be used to recover the expected token one byte at a time.</p>
  */
-final class Csrf {
+public final class Csrf {
     /** Session attribute holding the current token. */
     static final String ATTR = "csrf";
     /** Hidden form field that carries the token back. */
@@ -35,7 +35,7 @@ final class Csrf {
      * exists yet. Used by the page servlet that renders the login/register
      * pages and by login after a successful authentication.
      */
-    static String ensureToken(HttpServletRequest req) {
+    public static String ensureToken(HttpServletRequest req) {
         HttpSession session = req.getSession(true);
         String token = (String) session.getAttribute(ATTR);
         if (token == null) {
@@ -50,7 +50,7 @@ final class Csrf {
      * A request with no session, no stored token, or no submitted token fails
      * closed. This method never creates a session.
      */
-    static boolean isValid(HttpServletRequest req) {
+    public static boolean isValid(HttpServletRequest req) {
         HttpSession session = req.getSession(false);
         if (session == null) {
             return false;

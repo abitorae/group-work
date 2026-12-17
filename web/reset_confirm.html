@@ -1,0 +1,125 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-type="software" data-radius="soft" data-buttons="solid" data-motion>
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+    <title data-i18n="title_reset_confirm">设置新密码 · 校园图书馆</title>
+    <meta name="description" content="通过重置链接为校园图书馆读者账户设置新密码。">
+    <meta name="site-kind" content="software">
+    <meta name="page-type" content="software">
+    <meta name="theme-color" content="#f3ede0">
+    <link rel="icon" type="image/x-icon" href="/favicon.ico">
+    <link rel="stylesheet" href="/assets/system.css">
+    <link rel="stylesheet" href="/assets/motion.css">
+    <link rel="stylesheet" href="/css/main.css">
+    <script>document.documentElement.classList.add('m-enter');setTimeout(()=>document.documentElement.classList.add('m-enter-done'),700)</script>
+</head>
+<body>
+<header class="nav">
+    <div class="wrap nav__bar">
+        <a class="skip-link" href="#main" data-i18n="skip">跳到主要内容</a>
+        <a class="nav__logo" href="/index.html">
+            <svg class="brand-mark" viewBox="0 0 32 32" fill="currentColor" aria-hidden="true" focusable="false">
+                <path d="M14.6 7.4C12.2 5.5 8.3 4.6 4 4.9v18.9c4.2-.3 8.1.5 10.6 2.3V7.4Z"></path>
+                <path d="M17.4 7.4C19.8 5.5 23.7 4.6 28 4.9v18.9c-4.2-.3-8.1.5-10.6 2.3V7.4Z"></path>
+                <rect x="3" y="27" width="26" height="1.6" rx=".8"></rect>
+            </svg><span data-i18n="brand">校园图书馆</span>
+        </a>
+        <div class="nav__actions">
+            <span class="nav-label" data-i18n="nav_staff">读者登录</span>
+            <div class="lang-toggle" role="group" aria-label="语言 / Language" data-i18n-attr="aria-label:lang_group">
+                <button type="button" class="lang-toggle__btn" data-lang-toggle="zh" aria-pressed="true" lang="zh-CN">中文</button>
+                <button type="button" class="lang-toggle__btn" data-lang-toggle="en" aria-pressed="false" lang="en">EN</button>
+            </div>
+        </div>
+    </div>
+</header>
+
+<main id="main">
+    <section class="hero hero--auth" id="auth-main" data-enter aria-labelledby="auth-title">
+        <div class="wrap">
+            <div class="hero-text auth-split">
+                <div class="hero-copy">
+                    <p class="hero-kicker" data-i18n="reset_confirm_kicker">校园图书馆 · 设置新密码</p>
+                    <h1 id="auth-title" class="hero-title" data-i18n="reset_confirm_hero_title">设置新密码</h1>
+                    <p class="hero-lead" data-i18n="reset_confirm_hero_lead">密码至少 8 个字符，且不能是常见弱密码。此链接只能使用一次。</p>
+                </div>
+
+                <div class="auth-card">
+                    <p class="card-kicker" data-i18n="reset_confirm_card_kicker">新密码</p>
+                    <h2 class="auth-title" data-i18n="reset_confirm_title">重置密码</h2>
+
+                    <form action="/reset/confirm" method="post">
+                        <input type="hidden" name="csrf" value="<!--CSRF-->">
+                        <input type="hidden" id="token" name="token" value="">
+                        <div class="auth-field">
+                            <label for="password" data-i18n="label_new_password">新密码</label>
+                            <input type="password" id="password" name="password"
+                                   autocomplete="new-password" required>
+                        </div>
+                        <div class="auth-field">
+                            <label for="confirm_password" data-i18n="label_confirm">确认密码</label>
+                            <input type="password" id="confirm_password" name="confirm_password"
+                                   autocomplete="new-password" required>
+                        </div>
+
+                        <button class="btn btn--primary" type="submit" data-i18n="btn_reset_confirm">保存新密码</button>
+
+                        <p id="msg" class="msg" role="alert" aria-live="polite"></p>
+                        <p class="auth-footer"><a href="index.html" data-i18n="footer_back_login">返回登录</a></p>
+                    </form>
+                </div>
+            </div>
+        </div>
+    </section>
+</main>
+
+<script type="module" src="/assets/motion.js"></script>
+<script src="/assets/i18n.js"></script>
+<script>
+(function () {
+    'use strict';
+    const params = new URLSearchParams(location.search);
+    const msg = document.getElementById('msg');
+    const token = document.getElementById('token');
+    const password = document.getElementById('password');
+    const confirmInput = document.getElementById('confirm_password');
+    const form = document.querySelector('form');
+
+    // The email link lands here as ?token=RAW; carry it into the POST body.
+    token.value = params.get('token') || '';
+
+    const messageKeys = {
+        invalid:  'reset_err_invalid',
+        weak:     'reset_err_weak',
+        breached: 'reset_err_breached',
+        match:    'reset_err_match',
+        db:       'reset_err_db'
+    };
+
+    function render() {
+        const code = params.get('error');
+        if (code) {
+            msg.textContent = I18N.t(messageKeys[code] || 'reset_err_invalid');
+            msg.classList.remove('msg--success');
+        } else if (!token.value) {
+            // No token in the link: point the reader at the request page.
+            msg.textContent = I18N.t('reset_err_invalid');
+            msg.classList.remove('msg--success');
+        }
+    }
+
+    form.addEventListener('submit', (e) => {
+        if (password.value !== confirmInput.value) {
+            e.preventDefault();
+            msg.textContent = I18N.t('reset_err_match');
+            msg.classList.remove('msg--success');
+        }
+    });
+
+    render();
+    document.addEventListener('langchange', render);
+})();
+</script>
+</body>
+</html>
