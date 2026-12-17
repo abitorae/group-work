@@ -113,7 +113,7 @@ WHERE NOT EXISTS (SELECT 1 FROM books);
 -- Demo loans for a reader named 'admin' (id looked up by username so the seed
 -- stays valid even if that row's id differs). The users table no longer seeds
 -- an account, so this INSERT selects zero rows until an 'admin' reader is
--- created via /register; it becomes a one-time seed afterwards.
+-- created via /register, it becomes a one-time seed afterwards.
 INSERT INTO loans (user_id, book_id, due_date, returned_at)
 SELECT u.id, b.id, d.due, NULL
 FROM users u
@@ -137,19 +137,19 @@ WHERE NOT EXISTS (SELECT 1 FROM events);
 
 -- Idempotent migrations for pre-audit volumes: pre-audit databases already have
 -- a users table without the auth columns, so CREATE TABLE IF NOT EXISTS is a
--- no-op there; these ALTERs add the columns on every start.
+-- no-op there, these ALTERs add the columns on every start.
 ALTER TABLE users ADD COLUMN IF NOT EXISTS failed_attempts INT NOT NULL DEFAULT 0;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS locked_until DATETIME NULL;
 
 -- Loan-lifecycle migration (roadmap 1-4): a reader may renew each loan at most
--- once. The renewed flag is additive and defaulted so existing rows stay valid;
+-- once. The renewed flag is additive and defaulted so existing rows stay valid,
 -- the IF NOT EXISTS guard makes this re-run safe via the init-file mechanism.
 ALTER TABLE loans ADD COLUMN IF NOT EXISTS renewed TINYINT NOT NULL DEFAULT 0;
 
 -- ============================================================================
 -- Password-reset tokens (roadmap item 5).
 -- Additive and idempotent, matching the style of the tables above. Only the
--- SHA-256 hash of a reset token is ever stored here; the raw token travels to
+-- SHA-256 hash of a reset token is ever stored here, the raw token travels to
 -- the reader in the reset link and is never persisted. A row is single-use
 -- (used_at set on confirm) and time-limited (expires_at, 30 minutes).
 -- ============================================================================
@@ -162,8 +162,64 @@ CREATE TABLE IF NOT EXISTS password_reset_tokens (
     used_at    DATETIME     NULL,
     created_at TIMESTAMP    NOT NULL DEFAULT CURRENT_TIMESTAMP,
     PRIMARY KEY (id),
-    -- One row per issued token; a leaked/duplicated row cannot be reused.
+    -- One row per issued token, a leaked/duplicated row cannot be reused.
     UNIQUE KEY uq_pwreset_token (token_hash),
     KEY idx_pwreset_user (user_id),
     CONSTRAINT fk_pwreset_user FOREIGN KEY (user_id) REFERENCES users (id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+-- ============================================================================
+-- Roadmap Should wave 6-10 (holds/waitlist, book detail, pagination/facets,
+-- ISBN lookup, event RSVP). All additive and idempotent, appended after the
+-- existing migration block, no existing CREATE TABLE is rewritten.
+-- ============================================================================
+
+-- Item 7: the book detail page shows an edition. `subject` (used as the genre
+-- facet / related-titles key) and `isbn` already exist in the base books
+-- table, so the two ALTERs below are documented no-ops on current volumes
+-- (ADD COLUMN IF NOT EXISTS matches by name). They are kept explicit so a
+-- deployment that predates the base table gets the same shape.
+ALTER TABLE books ADD COLUMN IF NOT EXISTS edition VARCHAR(64) NULL;
+ALTER TABLE books ADD COLUMN IF NOT EXISTS subject VARCHAR(128) NULL;
+ALTER TABLE books ADD COLUMN IF NOT EXISTS isbn VARCHAR(13) NULL;
+
+-- Item 6: holds / waitlist. One row per reader+book (UNIQUE) so a reader
+-- cannot join the same queue twice. `position` is the FIFO slot (1 = next),
+-- it is compacted by HoldDAO when a hold is released or fulfilled.
+-- `notified_at` is set when a position-1 hold is fulfilled, so the reader can
+-- be shown that a copy was reserved for them (no email/SMS is sent - item 11
+-- is explicitly out of scope, state only). FK constraints keep queue
+-- rows valid and idx_holds_book makes the per-book position lookup cheap.
+CREATE TABLE IF NOT EXISTS holds (
+    id          INT UNSIGNED NOT NULL AUTO_INCREMENT,
+    user_id     INT UNSIGNED NOT NULL,
+    book_id     INT UNSIGNED NOT NULL,
+    position    INT          NOT NULL,
+    created_at  TIMESTAMP    NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    notified_at DATETIME     NULL,
+    PRIMARY KEY (id),
+    UNIQUE KEY uq_holds_user_book (user_id, book_id),
+    KEY idx_holds_book (book_id),
+    CONSTRAINT fk_holds_user FOREIGN KEY (user_id) REFERENCES users (id),
+    CONSTRAINT fk_holds_book FOREIGN KEY (book_id) REFERENCES books (id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+-- Item 10: event RSVP. One row per reader+event (UNIQUE) so a reader cannot
+-- double-register. `capacity` 0 means unlimited and `registered_count` is kept
+-- in lockstep with the rsvp rows via the conditional UPDATE in EventDAO.rsvp
+-- (the same atomic pattern as the loan availability decrement). Additive and
+-- defaulted so existing event rows stay valid.
+ALTER TABLE events ADD COLUMN IF NOT EXISTS capacity INT NOT NULL DEFAULT 0;
+ALTER TABLE events ADD COLUMN IF NOT EXISTS registered_count INT NOT NULL DEFAULT 0;
+
+CREATE TABLE IF NOT EXISTS event_rsvps (
+    id         INT UNSIGNED NOT NULL AUTO_INCREMENT,
+    user_id    INT UNSIGNED NOT NULL,
+    event_id   INT UNSIGNED NOT NULL,
+    created_at TIMESTAMP    NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (id),
+    UNIQUE KEY uq_event_rsvps_user_event (user_id, event_id),
+    KEY idx_event_rsvps_event (event_id),
+    CONSTRAINT fk_event_rsvps_user FOREIGN KEY (user_id) REFERENCES users (id),
+    CONSTRAINT fk_event_rsvps_event FOREIGN KEY (event_id) REFERENCES events (id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
