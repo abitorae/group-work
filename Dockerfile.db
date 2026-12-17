@@ -13,4 +13,10 @@ ENV MARIADB_PASSWORD=groupwork_pw
 # on first initialization of an empty data directory.
 COPY db/schema.sql /docker-entrypoint-initdb.d/schema.sql
 
+# Apply the schema on every start (not just first init of an empty data dir).
+# The official mariadb entrypoint reads /etc/mysql/conf.d/*.cnf; init-file makes
+# the server run schema.sql at each startup. schema.sql is idempotent, so
+# re-running is safe even against an existing persistent volume.
+COPY db/schema.cnf /etc/mysql/conf.d/schema.cnf
+
 EXPOSE 3306

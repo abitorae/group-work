@@ -9,7 +9,7 @@ import jakarta.servlet.http.HttpServletRequest;
  * <p>Honors the first {@code X-Forwarded-For} entry when present (the client is
  * the leftmost address; later entries are proxies), falling back to
  * {@link HttpServletRequest#getRemoteAddr()}. The header is only trusted here
- * for logging/rate-limit-feeding purposes, not for authorization decisions.</p>
+ * for logging purposes, not for authorization or rate-limiting decisions.</p>
  */
 public final class ClientIp {
     private static final String XFF = "X-Forwarded-For";

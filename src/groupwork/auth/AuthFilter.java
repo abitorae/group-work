@@ -19,7 +19,7 @@ import java.io.IOException;
  * without a session carrying a {@code user} attribute is redirected to the
  * public login page with {@code ?auth=required} so the page can explain why.
  * Public routes — {@code /index.html}, {@code /register.html}, {@code /login},
- * {@code /register}, {@code /csrf} — are outside this mapping and never filtered.</p>
+ * {@code /register} — are outside this mapping and never filtered.</p>
  *
  * <p>Registered via {@code @WebFilter} to match the existing {@code @WebServlet}
  * convention; {@code web.xml} is left with its error-page mappings only.</p>

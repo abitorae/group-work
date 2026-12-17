@@ -5,10 +5,11 @@
 
 ## Decision
 
-The application consists of **two Jakarta Servlets** (`/login`, `/register`)
-plus static HTML/CSS/JS under `web/`, packaged as a Maven WAR and deployed into
-a container-managed Tomcat 10. No Spring, no dependency-injection container, no
-frontend framework or bundler.
+The application consists of **five Jakarta Servlets** (`/login`, `/register`,
+`/logout`, `/home.html`, and the `/index.html` + `/register.html` CSRF-token
+page shell), plus static HTML/CSS/JS under `web/`, packaged as a Maven WAR and
+deployed into a container-managed Tomcat 10. No Spring, no dependency-injection
+container, no frontend framework or bundler.
 
 ## Why
 

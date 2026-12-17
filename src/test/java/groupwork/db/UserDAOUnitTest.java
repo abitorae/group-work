@@ -29,13 +29,14 @@ import org.mockito.junit.jupiter.MockitoExtension;
  * <p>Verifies the exact SQL text and bound parameters of every DAO operation,
  * the {@link UserRecord} lockout predicate, and the {@link UserDAO#recordLoginFailure}
  * lockout math (increment current attempts; the SQL locks once the new count
- * reaches {@code maxAttempts}).</p>
+ * reaches {@code maxAttempts}, with an escalating 1/2/4-minute window capped at
+ * the supplied cap).</p>
  */
 @ExtendWith(MockitoExtension.class)
 class UserDAOUnitTest {
 
     private static final String SQL_FIND =
-            "SELECT id, password, role, failed_attempts, locked_until "
+            "SELECT id, password, failed_attempts, locked_until "
                     + "FROM users WHERE username = ?";
     private static final String SQL_INSERT =
             "INSERT INTO users (username, password) VALUES (?, ?)";
@@ -45,7 +46,8 @@ class UserDAOUnitTest {
             "UPDATE users SET failed_attempts = IF(locked_until IS NOT NULL AND locked_until <= NOW(), 1, "
                     + "failed_attempts + 1), "
                     + "locked_until = IF(failed_attempts >= ?, "
-                    + "DATE_ADD(NOW(), INTERVAL ? MINUTE), NULL) "
+                    + "DATE_ADD(NOW(), INTERVAL (CASE failed_attempts - ? "
+                    + "WHEN 0 THEN 1 WHEN 1 THEN 2 WHEN 2 THEN 4 ELSE ? END) MINUTE), NULL) "
                     + "WHERE id = ?";
 
     @Mock private Dao dao;
@@ -71,7 +73,6 @@ class UserDAOUnitTest {
         when(resultSet.next()).thenReturn(true);
         when(resultSet.getLong("id")).thenReturn(42L);
         when(resultSet.getString("password")).thenReturn("$2a$10$hash");
-        when(resultSet.getString("role")).thenReturn("reader");
         when(resultSet.getInt("failed_attempts")).thenReturn(3);
         when(resultSet.getTimestamp("locked_until")).thenReturn(Timestamp.from(lockedUntil));
 
@@ -85,7 +86,6 @@ class UserDAOUnitTest {
 
         org.junit.jupiter.api.Assertions.assertEquals(42L, record.id());
         org.junit.jupiter.api.Assertions.assertEquals("$2a$10$hash", record.passwordHash());
-        org.junit.jupiter.api.Assertions.assertEquals("reader", record.role());
         org.junit.jupiter.api.Assertions.assertEquals(3, record.failedAttempts());
         org.junit.jupiter.api.Assertions.assertEquals(lockedUntil, record.lockedUntil());
     }
@@ -146,14 +146,15 @@ class UserDAOUnitTest {
         when(connection.prepareStatement(anyString())).thenReturn(statement);
 
         // 4 prior failures + 1 = 5, which reaches maxAttempts 5 -> arming the lock.
-        userDAO.recordLoginFailure(42L, 5, 15);
+        userDAO.recordLoginFailure(42L, 5, 5);
 
         ArgumentCaptor<String> sql = ArgumentCaptor.forClass(String.class);
         verify(connection).prepareStatement(sql.capture());
         org.junit.jupiter.api.Assertions.assertEquals(SQL_FAIL, sql.getValue());
         verify(statement).setInt(1, 5);   // max_attempts in the locked_until IF
-        verify(statement).setInt(2, 15);  // lockout window in minutes
-        verify(statement).setLong(3, 42L);
+        verify(statement).setInt(2, 5);   // offset base for the escalation tier
+        verify(statement).setInt(3, 5);   // lockout cap in minutes
+        verify(statement).setLong(4, 42L);
         verify(statement).executeUpdate();
     }
 
@@ -161,11 +162,12 @@ class UserDAOUnitTest {
     void recordLoginFailureBelowThresholdStillIncrements() throws SQLException {
         when(connection.prepareStatement(anyString())).thenReturn(statement);
 
-        userDAO.recordLoginFailure(7L, 5, 15);
+        userDAO.recordLoginFailure(7L, 5, 5);
 
         verify(statement).setInt(1, 5);   // max_attempts
-        verify(statement).setInt(2, 15);  // lockout window in minutes
-        verify(statement).setLong(3, 7L);
+        verify(statement).setInt(2, 5);   // offset base for the escalation tier
+        verify(statement).setInt(3, 5);   // lockout cap in minutes
+        verify(statement).setLong(4, 7L);
     }
 
     /* ---- UserRecord lockout predicate ---------------------------------- */
@@ -174,11 +176,11 @@ class UserDAOUnitTest {
     void userRecordIsLockedHonoursTheWindow() {
         Instant now = Instant.parse("2026-01-01T12:00:00Z");
         UserDAO.UserRecord locked = new UserDAO.UserRecord(
-                1L, "hash", "reader", 5, now.plusSeconds(60));
+                1L, "hash", 5, now.plusSeconds(60));
         UserDAO.UserRecord expired = new UserDAO.UserRecord(
-                1L, "hash", "reader", 5, now.minusSeconds(1));
+                1L, "hash", 5, now.minusSeconds(1));
         UserDAO.UserRecord never = new UserDAO.UserRecord(
-                1L, "hash", "reader", 0, null);
+                1L, "hash", 0, null);
 
         assertTrue(locked.isLocked(now));
         assertFalse(expired.isLocked(now));

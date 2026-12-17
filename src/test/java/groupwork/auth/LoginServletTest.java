@@ -11,8 +11,6 @@ import static org.mockito.Mockito.when;
 import java.sql.SQLException;
 import java.time.Instant;
 
-import jakarta.servlet.ServletConfig;
-import jakarta.servlet.ServletContext;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import jakarta.servlet.http.HttpSession;
@@ -57,13 +55,6 @@ class LoginServletTest {
         preLoginSession = mock(HttpSession.class);
         servlet = new LoginServlet(users);
 
-        // Initialize the servlet so the inherited GenericServlet.log() calls in
-        // authenticate() resolve their ServletContext (no container needed).
-        ServletConfig config = mock(ServletConfig.class);
-        ServletContext context = mock(ServletContext.class);
-        when(config.getServletContext()).thenReturn(context);
-        servlet.init(config);
-
         // A valid CSRF synchronizer token on the pre-login session.
         when(preLoginSession.getAttribute(Csrf.ATTR)).thenReturn(CSRF_TOKEN);
         when(req.getParameter(Csrf.PARAM)).thenReturn(CSRF_TOKEN);
@@ -78,7 +69,7 @@ class LoginServletTest {
         when(req.getParameter("username")).thenReturn("alice");
         when(req.getParameter("password")).thenReturn(PASSWORD);
         when(users.findByUsername("alice")).thenReturn(
-                new UserDAO.UserRecord(1L, HASH, "reader", 2, null));
+                new UserDAO.UserRecord(1L, HASH, 2, null));
         HttpSession newSession = mock(HttpSession.class);
         when(req.getSession(true)).thenReturn(newSession);
 
@@ -88,7 +79,7 @@ class LoginServletTest {
         // Session fixation: the pre-login session must be dropped.
         verify(preLoginSession).invalidate();
         verify(newSession).setAttribute("user", "alice");
-        verify(newSession).setAttribute("role", "reader");
+        verify(newSession).setAttribute("user_id", 1L);
         verify(users).resetLoginAttempts(1L);
         verify(users, never()).recordLoginFailure(anyLong(), anyInt(), anyInt());
     }
@@ -100,12 +91,12 @@ class LoginServletTest {
         when(req.getParameter("username")).thenReturn("alice");
         when(req.getParameter("password")).thenReturn("wrong-password");
         when(users.findByUsername("alice")).thenReturn(
-                new UserDAO.UserRecord(1L, HASH, "reader", 2, null));
+                new UserDAO.UserRecord(1L, HASH, 2, null));
 
         servlet.doPost(req, resp);
 
         verify(resp).sendRedirect("/index.html?error=1&user=alice");
-        verify(users).recordLoginFailure(1L, 5, 15);
+        verify(users).recordLoginFailure(1L, 5, 5);
         verify(users, never()).resetLoginAttempts(anyLong());
     }
 
@@ -113,12 +104,13 @@ class LoginServletTest {
 
     @Test
     void lockedAccountIsRejectedBeforeThePasswordIsChecked() throws Exception {
-        // Correct password, but the account is locked: the password must not
-        // be consulted and no new failure may be recorded.
+        // Correct password, but the account is locked: the real password must
+        // not be consulted and no new failure may be recorded. A dummy BCrypt
+        // check still runs to equalize timing with the wrong-password path.
         when(req.getParameter("username")).thenReturn("alice");
         when(req.getParameter("password")).thenReturn(PASSWORD);
         when(users.findByUsername("alice")).thenReturn(new UserDAO.UserRecord(
-                1L, HASH, "reader", 5, Instant.now().plusSeconds(600)));
+                1L, HASH, 5, Instant.now().plusSeconds(600)));
 
         servlet.doPost(req, resp);
 
@@ -133,7 +125,7 @@ class LoginServletTest {
         when(req.getParameter("username")).thenReturn("alice");
         when(req.getParameter("password")).thenReturn(PASSWORD);
         when(users.findByUsername("alice")).thenReturn(new UserDAO.UserRecord(
-                1L, HASH, "reader", 5, Instant.now().minusSeconds(60)));
+                1L, HASH, 5, Instant.now().minusSeconds(60)));
         HttpSession newSession = mock(HttpSession.class);
         when(req.getSession(true)).thenReturn(newSession);
 
@@ -150,7 +142,7 @@ class LoginServletTest {
         when(req.getParameter("username")).thenReturn("  alice  ");
         when(req.getParameter("password")).thenReturn(PASSWORD);
         when(users.findByUsername("alice")).thenReturn(
-                new UserDAO.UserRecord(1L, HASH, "reader", 0, null));
+                new UserDAO.UserRecord(1L, HASH, 0, null));
         HttpSession newSession = mock(HttpSession.class);
         when(req.getSession(true)).thenReturn(newSession);
 

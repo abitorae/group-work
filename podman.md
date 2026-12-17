@@ -41,10 +41,11 @@ podman exec groupwork-app cat /etc/tomcat10/conf/Catalina/localhost/ROOT.xml
 curl -i http://localhost:8080/
 
 # 首次部署没有种子账号：先注册一个，再登录。两个 POST 都要求 CSRF token，
-# 所以先 GET /csrf 并用 cookie jar 保存会话 Cookie，再带二者 POST：
+# token 由服务端渲染进页面（<!--CSRF--> 标记），所以先 GET 页面并用 cookie
+# jar 保存会话 Cookie，再从页面提取隐藏的 csrf 值，再带二者 POST：
 BASE=http://localhost:8080
 JAR=$(mktemp)
-CSRF=$(curl -s -c "$JAR" "$BASE/csrf")
+CSRF=$(curl -s -c "$JAR" "$BASE/register.html" | sed -n 's/.*name="csrf" value="\([^"]*\)".*/\1/p')
 
 curl -i -b "$JAR" -c "$JAR" \
   --data-urlencode "username=alice" \
@@ -54,7 +55,7 @@ curl -i -b "$JAR" -c "$JAR" \
   "$BASE/register"
 # 预期：302 Location: /index.html?registered=1
 
-CSRF=$(curl -s -b "$JAR" -c "$JAR" "$BASE/csrf")
+CSRF=$(curl -s -b "$JAR" -c "$JAR" "$BASE/index.html" | sed -n 's/.*name="csrf" value="\([^"]*\)".*/\1/p')
 curl -i -b "$JAR" -c "$JAR" -L \
   --data-urlencode "username=alice" \
   --data-urlencode "password=Choose-A-Strong-Secret-123" \

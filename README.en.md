@@ -36,19 +36,12 @@ web/
 ├── favicon.ico                                     # site icon
 ├── css/main.css                                    # page styles (warm paper + library green)
 ├── assets/system.css                               # design-system base styles
-├── assets/system.js                                # design-system base behaviour
 ├── assets/motion.css / motion.js                   # entrance + micro-motion
-├── assets/ui/base.css / ui.js                      # design kit (UI-fragment base for data-ui fragments)
 └── WEB-INF/web.xml                                 # error-page mapping
 ```
 
 **Theme**: warm paper background (`#f3ede0`), library-green primary, serif display type, catalogue
 cards and book-spine ornament; the brand mark is an open book ("校园图书馆 / Campus Library").
-
-**Design gate**: the UI was validated with the taste-skill consistency gate. Records live in
-`.taste-skill/gate.json` (latest round `status: pass`, plus `web/.taste-skill/build.done.json` and
-`waivers.json`). To re-run the design gate, use the design skill's `gate.mjs` script against `web/`;
-do not delete the gate records.
 
 ## Repository layout
 
@@ -140,11 +133,13 @@ Then deploy `target/ROOT.war` to a local Tomcat 10 and open <http://localhost:80
 docker compose up -d --build
 # schema.sql seeds no login account. On a fresh deploy, register one first
 # (choose your own password; it must satisfy the NIST 800-63B policy), then log
-# in. Both /register and /login validate CSRF, so first GET /csrf with a cookie
-# jar, keep the session cookie, and send the token with each POST:
+# in. Both /register and /login validate CSRF. The token is server-rendered
+# into the page (the <!--CSRF--> marker), so first GET the page with a cookie
+# jar, keep the session cookie, extract the hidden csrf value, and send it with
+# each POST:
 BASE=http://localhost:8080
 JAR=$(mktemp)
-CSRF=$(curl -s -c "$JAR" "$BASE/csrf")
+CSRF=$(curl -s -c "$JAR" "$BASE/register.html" | sed -n 's/.*name="csrf" value="\([^"]*\)".*/\1/p')
 
 curl -i -b "$JAR" -c "$JAR" \
   --data-urlencode "username=alice" \
@@ -154,7 +149,7 @@ curl -i -b "$JAR" -c "$JAR" \
   "$BASE/register"
 # expect: 302 Location: /index.html?registered=1
 
-CSRF=$(curl -s -b "$JAR" -c "$JAR" "$BASE/csrf")
+CSRF=$(curl -s -b "$JAR" -c "$JAR" "$BASE/index.html" | sed -n 's/.*name="csrf" value="\([^"]*\)".*/\1/p')
 curl -i -b "$JAR" -c "$JAR" -L \
   --data-urlencode "username=alice" \
   --data-urlencode "password=Choose-A-Strong-Secret-123" \

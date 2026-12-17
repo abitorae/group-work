@@ -5,7 +5,6 @@ import java.sql.Date;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
-import java.time.Instant;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.List;
@@ -32,8 +31,7 @@ public final class LoanDAO {
     }
 
     /** An active loan row for the "my loans" section. */
-    public record LoanRecord(long id, String bookTitle, LocalDate dueDate,
-                             Instant returnedAt) {
+    public record LoanRecord(String bookTitle, LocalDate dueDate) {
     }
 
     /**
@@ -41,7 +39,7 @@ public final class LoanDAO {
      * {@code returned_at IS NULL}), soonest due first.
      */
     public List<LoanRecord> findActiveByUserId(long userId) throws SQLException {
-        String sql = "SELECT l.id, b.title, l.due_date, l.returned_at "
+        String sql = "SELECT b.title, l.due_date "
                 + "FROM loans l JOIN books b ON b.id = l.book_id "
                 + "WHERE l.user_id = ? AND l.returned_at IS NULL "
                 + "ORDER BY l.due_date";
@@ -52,12 +50,9 @@ public final class LoanDAO {
             try (ResultSet rs = stmt.executeQuery()) {
                 while (rs.next()) {
                     Date due = rs.getDate("due_date");
-                    java.sql.Timestamp returned = rs.getTimestamp("returned_at");
                     out.add(new LoanRecord(
-                            rs.getLong("id"),
                             rs.getString("title"),
-                            due == null ? null : due.toLocalDate(),
-                            returned == null ? null : returned.toInstant()));
+                            due == null ? null : due.toLocalDate()));
                 }
             }
         }

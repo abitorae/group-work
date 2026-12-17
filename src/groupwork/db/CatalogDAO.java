@@ -29,7 +29,7 @@ public final class CatalogDAO {
     }
 
     /** A catalogue row surfaced to the home-page search results. */
-    public record BookRecord(long id, String title, String author,
+    public record BookRecord(String title, String author,
                              String callNumber, int availableCount) {
     }
 
@@ -41,11 +41,14 @@ public final class CatalogDAO {
      * everything so the home page can show a starting shelf.</p>
      */
     public List<BookRecord> search(String term) throws SQLException {
-        String sql = "SELECT id, title, author, call_number, available_count "
+        String sql = "SELECT title, author, call_number, available_count "
                 + "FROM books "
-                + "WHERE title LIKE ? OR author LIKE ? OR subject LIKE ? OR call_number LIKE ? "
+                + "WHERE title LIKE ? ESCAPE '\\\\' OR author LIKE ? ESCAPE '\\\\' "
+                + "OR subject LIKE ? ESCAPE '\\\\' OR call_number LIKE ? ESCAPE '\\\\' "
                 + "ORDER BY title LIMIT 50";
-        String like = "%" + (term == null ? "" : term.trim()) + "%";
+        String raw = term == null ? "" : term.trim();
+        String escaped = raw.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_");
+        String like = "%" + escaped + "%";
         List<BookRecord> out = new ArrayList<>();
         try (Connection conn = dao.getConnection();
              PreparedStatement stmt = conn.prepareStatement(sql)) {
@@ -56,7 +59,6 @@ public final class CatalogDAO {
             try (ResultSet rs = stmt.executeQuery()) {
                 while (rs.next()) {
                     out.add(new BookRecord(
-                            rs.getLong("id"),
                             rs.getString("title"),
                             rs.getString("author"),
                             rs.getString("call_number"),

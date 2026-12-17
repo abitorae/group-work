@@ -35,18 +35,12 @@ web/
 ├── favicon.ico                                     # 站点图标
 ├── css/main.css                                    # 页面样式（暖纸 + 图书馆绿）
 ├── assets/system.css                               # 设计系统基础样式
-├── assets/system.js                                # 设计系统基础行为
 ├── assets/motion.css / motion.js                   # 入场与微动效
-├── assets/ui/base.css / ui.js                      # 设计套件（UI 片段基座，供 data-ui 片段使用）
 └── WEB-INF/web.xml                                 # 错误页映射
 ```
 
 **主题**：暖纸底色（`#f3ede0`）、图书馆绿主色、衬线展示字体、馆藏卡片与书脊装饰；品牌标记为一本翻开的书
 （“校园图书馆 / Campus Library”）。
-
-**设计门禁**：界面由 taste-skill 通过一致性门禁校验，记录保存在 `.taste-skill/gate.json`（最新一轮
-`status: pass`，另有 `web/.taste-skill/build.done.json` 与 `waivers.json`）。如需重新跑一遍设计门禁，
-请使用属于“设计技能”的 `gate.mjs` 脚本对 `web/` 重新执行；门禁记录请勿删除。
 
 ## 仓库结构
 
@@ -134,10 +128,11 @@ mariadb -u root -p < db/schema.sql
 docker compose up -d --build
 # schema.sql 不预置任何登录账号。首次部署先注册一个账号（密码自选，须满足
 # NIST 800-63B 策略），再用它登录。/register 与 /login 都会校验 CSRF，
-# 所以先 GET /csrf 取得 token 并用 cookie jar 保存会话 Cookie，再带二者 POST：
+# token 由服务端渲染进页面（<!--CSRF--> 标记），所以先 GET 页面并用 cookie
+# jar 保存会话 Cookie，再从页面提取隐藏的 csrf 值，再带二者 POST：
 BASE=http://localhost:8080
 JAR=$(mktemp)
-CSRF=$(curl -s -c "$JAR" "$BASE/csrf")
+CSRF=$(curl -s -c "$JAR" "$BASE/register.html" | sed -n 's/.*name="csrf" value="\([^"]*\)".*/\1/p')
 
 curl -i -b "$JAR" -c "$JAR" \
   --data-urlencode "username=alice" \
@@ -147,7 +142,7 @@ curl -i -b "$JAR" -c "$JAR" \
   "$BASE/register"
 # 预期：302 Location: /index.html?registered=1
 
-CSRF=$(curl -s -b "$JAR" -c "$JAR" "$BASE/csrf")
+CSRF=$(curl -s -b "$JAR" -c "$JAR" "$BASE/index.html" | sed -n 's/.*name="csrf" value="\([^"]*\)".*/\1/p')
 curl -i -b "$JAR" -c "$JAR" -L \
   --data-urlencode "username=alice" \
   --data-urlencode "password=Choose-A-Strong-Secret-123" \

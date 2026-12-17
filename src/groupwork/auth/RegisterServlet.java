@@ -27,7 +27,17 @@ public class RegisterServlet extends HttpServlet {
     private static final int ERR_DUP_ENTRY = 1062;
 
     /** Data access for the users table; stateless, so one per servlet is fine. */
-    private final UserDAO users = new UserDAO();
+    private final UserDAO users;
+
+    /** Container constructor: uses the shared JNDI connection provider. */
+    public RegisterServlet() {
+        this(new UserDAO());
+    }
+
+    /** Constructor injection for unit tests; not invoked by the container. */
+    RegisterServlet(UserDAO users) {
+        this.users = users;
+    }
 
     @Override
     protected void doPost(HttpServletRequest req, HttpServletResponse resp) throws IOException {
@@ -77,7 +87,8 @@ public class RegisterServlet extends HttpServlet {
                 // instead of SELECT-then-INSERT avoids the race between the two.
                 redirectBack(resp, req, "dup", username);
             } else {
-                log("Register INSERT failed: username=" + username + ", " + e);
+                LOG.error("register_insert_failed", kv("event", "register_insert_failed"),
+                        kv("username", username), kv("error", e.getMessage()), e);
                 redirectBack(resp, req, "db", username);
             }
             return;

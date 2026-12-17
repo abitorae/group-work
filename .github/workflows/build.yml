@@ -12,9 +12,7 @@
 #   1. Registry build cache moved off the stale legacy image name to
 #      `<image>:cache` (i.e. `group-work:cache` / `group-work-db:cache`).
 #   2. The MariaDB image (Dockerfile.db) is now built in CI too, not just the app.
-#   3. `mvn test` runs before any image is built. P2-17 will add real tests; until
-#      then Surefire runs with `failIfNoTests=false`, so an empty suite passes
-#      while a compilation error still fails the job.
+#   3. `mvn test` runs the full test suite before any image is built.
 #   4. Trivy scans the app image (CRITICAL/HIGH, unfixed ignored) and emits a
 #      CycloneDX SBOM that is uploaded as a build artifact.
 #   5. Every built image gets a git-SHA tag (`<image>:cache-<short-sha>`) in
@@ -52,9 +50,6 @@ jobs:
         uses: actions/checkout@v5
 
       # --- Unit tests (compilation gate) -------------------------------------
-      # P2-17 adds the real test sources. Until then this runs with an empty
-      # suite: Surefire's failIfNoTests=false means "0 tests" is not a failure,
-      # but a compilation error still is.
       - name: Set up Java 21
         uses: actions/setup-java@v4
         with:
@@ -97,6 +92,7 @@ jobs:
         uses: docker/setup-buildx-action@v4
 
       - name: Log in to GHCR
+        if: github.event_name != 'pull_request'
         uses: docker/login-action@v4
         with:
           registry: ${{ env.REGISTRY }}
@@ -167,6 +163,7 @@ jobs:
 
       # --- Publish -----------------------------------------------------------
       - name: Push images to GHCR
+        if: github.event_name != 'pull_request'
         env:
           SHORT_SHA: ${{ steps.meta.outputs.short_sha }}
           APP_IMAGE: ${{ steps.meta.outputs.app_image }}

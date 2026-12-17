@@ -9,8 +9,8 @@ import jakarta.servlet.http.HttpServletResponse;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
+import java.util.HashMap;
 import java.util.Map;
-import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * Serves the static login/register page shells with the session CSRF token
@@ -26,8 +26,8 @@ import java.util.concurrent.ConcurrentHashMap;
  * the {@code <!--CSRF-->} marker before writing the response.</p>
  *
  * <p>This mirrors {@code HomeServlet}'s template-substitution pattern: the
- * immutable template is read from the servlet context once and cached, and a
- * fresh string is produced per request. The token itself is never cached —
+ * immutable template is read from the servlet context once in {@code init()}, and
+ * a fresh string is produced per request. The token itself is never cached —
  * only the marker-bearing template is.</p>
  *
  * <p>Only these two exact paths are mapped, so the default servlet still serves
@@ -42,18 +42,19 @@ public class CsrfTokenPageServlet extends HttpServlet {
     /** Marker replaced with the per-session token in both page shells. */
     static final String CSRF_MARKER = "<!--CSRF-->";
 
-    /** Per-path template cache; the strings are immutable and replaced per request. */
-    private final Map<String, String> templates = new ConcurrentHashMap<>();
+    /** The two mapped page shells, loaded once in {@link #init()}. */
+    private static final String[] PAGES = {"/index.html", "/register.html"};
+
+    /** Per-path templates, read once in init() and immutable thereafter. */
+    private Map<String, String> templates;
 
     @Override
     protected void doGet(HttpServletRequest req, HttpServletResponse resp)
             throws IOException, ServletException {
         String path = req.getServletPath();
-        String html;
-        try {
-            html = loadTemplate(path);
-        } catch (IOException e) {
-            throw new ServletException("Page template not found: " + path, e);
+        String html = templates.get(path);
+        if (html == null) {
+            throw new ServletException("Page template not found: " + path);
         }
 
         // Create the session and token now so the response carries Set-Cookie
@@ -69,27 +70,24 @@ public class CsrfTokenPageServlet extends HttpServlet {
     }
 
     /**
-     * Returns the template for {@code path}, reading it from the servlet
-     * context only on the first call. Subsequent requests reuse the cached copy;
-     * it contains the marker, not a token, so sharing it is safe.
+     * Reads both page shells once at startup. Servlets are initialized by the
+     * container before any request is dispatched, so neither lazy
+     * synchronization nor a concurrent map is needed; the immutable strings
+     * contain the marker, not a token, so sharing them is safe.
      */
-    private String loadTemplate(String path) throws IOException {
-        String html = templates.get(path);
-        if (html != null) {
-            return html;
-        }
-        synchronized (this) {
-            html = templates.get(path);
-            if (html == null) {
-                try (InputStream in = getServletContext().getResourceAsStream(path)) {
-                    if (in == null) {
-                        throw new IOException("Page template not found: " + path);
-                    }
-                    html = new String(in.readAllBytes(), StandardCharsets.UTF_8);
+    @Override
+    public void init() throws ServletException {
+        Map<String, String> loaded = new HashMap<>();
+        for (String path : PAGES) {
+            try (InputStream in = getServletContext().getResourceAsStream(path)) {
+                if (in == null) {
+                    throw new ServletException("Page template not found: " + path);
                 }
-                templates.put(path, html);
+                loaded.put(path, new String(in.readAllBytes(), StandardCharsets.UTF_8));
+            } catch (IOException e) {
+                throw new ServletException("Failed to load page template: " + path, e);
             }
         }
-        return html;
+        templates = Map.copyOf(loaded);
     }
 }

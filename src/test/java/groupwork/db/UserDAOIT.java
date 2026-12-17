@@ -107,7 +107,6 @@ class UserDAOIT {
         UserDAO.UserRecord record = userDAO.findByUsername("alice");
         assertNotNull(record);
         assertEquals("$2a$10$hashvalue", record.passwordHash());
-        assertEquals("reader", record.role());
         assertEquals(0, record.failedAttempts());
         assertNull(record.lockedUntil());
     }
@@ -135,18 +134,48 @@ class UserDAOIT {
 
         // 4 failures: counter climbs, no lock yet.
         for (int i = 0; i < 4; i++) {
-            userDAO.recordLoginFailure(id, 5, 15);
+            userDAO.recordLoginFailure(id, 5, 5);
         }
         UserDAO.UserRecord after4 = userDAO.findByUsername("carol");
         assertEquals(4, after4.failedAttempts());
         assertNull(after4.lockedUntil());
 
         // 5th failure reaches the threshold -> locked_until is set in the future.
-        userDAO.recordLoginFailure(id, 5, 15);
+        userDAO.recordLoginFailure(id, 5, 5);
         UserDAO.UserRecord after5 = userDAO.findByUsername("carol");
         assertEquals(5, after5.failedAttempts());
         assertNotNull(after5.lockedUntil());
         assertTrue(after5.isLocked(Instant.now()));
+        // The first lockout is short (~1 minute), not the old fixed 15 minutes.
+        long firstLockSeconds = Duration.between(Instant.now(), after5.lockedUntil()).getSeconds();
+        assertTrue(firstLockSeconds > 35 && firstLockSeconds <= 80,
+                "first lockout should be about one minute, was " + firstLockSeconds + "s");
+    }
+
+    @Test
+    void lockoutDelayEscalatesAndIsCapped() throws SQLException {
+        userDAO.insert("erin", "$2a$10$hashvalue");
+        long id = userDAO.findByUsername("erin").id();
+
+        // 4 failures: no lock yet.
+        for (int i = 0; i < 4; i++) {
+            userDAO.recordLoginFailure(id, 5, 5);
+        }
+        assertNull(userDAO.findByUsername("erin").lockedUntil());
+
+        // 5th -> 1 min, 6th -> 2, 7th -> 4, 8th and beyond -> capped at 5.
+        long[] expectedSeconds = {60, 120, 240, 300, 300};
+        for (int i = 0; i < expectedSeconds.length; i++) {
+            userDAO.recordLoginFailure(id, 5, 5);
+            UserDAO.UserRecord rec = userDAO.findByUsername("erin");
+            assertEquals(5 + i, rec.failedAttempts());
+            assertNotNull(rec.lockedUntil());
+            long remaining = Duration.between(Instant.now(), rec.lockedUntil()).getSeconds();
+            // Clock skew / truncation tolerance: the window is ~the expected length.
+            assertTrue(Math.abs(remaining - expectedSeconds[i]) <= 25,
+                    "lockout after " + (5 + i) + " failures should be ~"
+                            + expectedSeconds[i] + "s but was " + remaining + "s");
+        }
     }
 
     @Test
@@ -155,7 +184,7 @@ class UserDAOIT {
         UserDAO.UserRecord before = userDAO.findByUsername("dave");
         long id = before.id();
 
-        userDAO.recordLoginFailure(id, 5, 15); // arm the lock
+        userDAO.recordLoginFailure(id, 5, 5); // arm the lock
         UserDAO.UserRecord locked = userDAO.findByUsername("dave");
         assertTrue(locked.isLocked(Instant.now()));
 

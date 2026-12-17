@@ -1,6 +1,5 @@
 package groupwork.security;
 
-import groupwork.auth.ClientIp;
 import jakarta.servlet.Filter;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
@@ -10,7 +9,6 @@ import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 
 import java.io.IOException;
-import java.util.Iterator;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicLong;
@@ -19,16 +17,16 @@ import java.util.concurrent.atomic.AtomicLong;
  * Minimal in-memory per-IP token-bucket rate limiter (audit finding #10).
  *
  * <p>Only the credential endpoints {@code /login} and {@code /register} are
- * limited; static assets and {@code /csrf} pass through untouched so the normal
- * page load and the JS token fetch are never throttled.</p>
+ * limited; static assets pass through untouched so the normal page load is
+ * never throttled.</p>
  *
  * <p>Sizing for a campus portal: a client may burst up to {@value #BURST}
  * requests, then refills at {@value #REFILL_PER_SEC} token per second. Once the
  * bucket is empty the filter answers {@code 429 Too Many Requests}.</p>
  *
  * <p>The bucket map is bounded so a flood of distinct source IPs cannot grow
- * memory without limit: at most {@value #MAX_IPS} entries are tracked, and
- * entries idle for more than {@value #IDLE_EVICT_MS} ms are evicted. Eviction
+ * memory without limit: at most {@value #MAX_IPS} entries are tracked, and once
+ * the map reaches its cap the least recently used bucket is evicted. Eviction
  * only ever runs while the map is at/over its cap, keeping the steady-state
  * cost tiny.</p>
  *
@@ -43,11 +41,8 @@ public class RateLimitFilter implements Filter {
     static final double REFILL_PER_SEC = 1.0;
     /** Hard cap on the number of tracked client IPs. */
     static final int MAX_IPS = 10_000;
-    /** Idle time after which a bucket is eligible for eviction. */
-    static final long IDLE_EVICT_MS = 10 * 60_000L;
 
     private static final long NANOS_PER_SEC = 1_000_000_000L;
-    private static final long MILLIS_TO_NANOS = 1_000_000L;
 
     private final Map<String, Bucket> buckets = new ConcurrentHashMap<>();
 
@@ -76,7 +71,8 @@ public class RateLimitFilter implements Filter {
             return;
         }
 
-        Bucket bucket = bucketFor(ClientIp.of(req));
+        String remote = req.getRemoteAddr();
+        Bucket bucket = bucketFor(remote == null ? "unknown" : remote);
         if (tryAcquire(bucket)) {
             chain.doFilter(request, response);
         } else {
@@ -110,13 +106,19 @@ public class RateLimitFilter implements Filter {
     /** Refills the bucket for elapsed time, then consumes one token if available. */
     private boolean tryAcquire(Bucket bucket) {
         long now = System.nanoTime();
-        long last = bucket.lastRefillNanos.getAndSet(now);
-        long elapsed = now - last;
-        if (elapsed > 0) {
-            long add = (long) ((double) elapsed / NANOS_PER_SEC * REFILL_PER_SEC);
-            if (add > 0) {
-                bucket.tokens.accumulateAndGet(add, (cur, inc) -> Math.min(BURST, cur + inc));
+        long add;
+        while (true) {
+            long last = bucket.lastRefillNanos.get();
+            long elapsed = now - last;
+            add = elapsed > 0 ? (long) ((double) elapsed / NANOS_PER_SEC * REFILL_PER_SEC) : 0;
+            // Advance last only by the whole seconds converted into tokens so the
+            // sub-second remainder carries over and a fast retry eventually refills.
+            if (bucket.lastRefillNanos.compareAndSet(last, last + add * NANOS_PER_SEC)) {
+                break;
             }
+        }
+        if (add > 0) {
+            bucket.tokens.accumulateAndGet(add, (cur, inc) -> Math.min(BURST, cur + inc));
         }
         long current = bucket.tokens.get();
         while (current > 0) {
@@ -128,17 +130,22 @@ public class RateLimitFilter implements Filter {
         return false;
     }
 
-    /** Removes idle buckets once the map reaches its cap. */
+    /** Removes the least recently used bucket once the map reaches its cap. */
     private void maybeEvict() {
         if (buckets.size() <= MAX_IPS) {
             return;
         }
-        long cutoff = System.nanoTime() - IDLE_EVICT_MS * MILLIS_TO_NANOS;
-        Iterator<Map.Entry<String, Bucket>> it = buckets.entrySet().iterator();
-        while (it.hasNext()) {
-            if (it.next().getValue().lastAccessNanos < cutoff) {
-                it.remove();
+        Map.Entry<String, Bucket> lru = null;
+        long oldest = Long.MAX_VALUE;
+        for (Map.Entry<String, Bucket> e : buckets.entrySet()) {
+            long access = e.getValue().lastAccessNanos;
+            if (access < oldest) {
+                oldest = access;
+                lru = e;
             }
+        }
+        if (lru != null) {
+            buckets.remove(lru.getKey(), lru.getValue());
         }
     }
 }

@@ -37,7 +37,7 @@ public final class UserDAO {
      * A row from the {@code users} table. The lockout window is exposed as an
      * {@link Instant} so callers do not depend on JDBC types.
      */
-    public record UserRecord(long id, String passwordHash, String role,
+    public record UserRecord(long id, String passwordHash,
                              int failedAttempts, Instant lockedUntil) {
         /** True if the account is locked at the given instant. */
         public boolean isLocked(Instant now) {
@@ -50,7 +50,7 @@ public final class UserDAO {
      * username exists.
      */
     public UserRecord findByUsername(String username) throws SQLException {
-        String sql = "SELECT id, password, role, failed_attempts, locked_until "
+        String sql = "SELECT id, password, failed_attempts, locked_until "
                 + "FROM users WHERE username = ?";
         try (Connection conn = dao.getConnection();
              PreparedStatement stmt = conn.prepareStatement(sql)) {
@@ -63,7 +63,6 @@ public final class UserDAO {
                 return new UserRecord(
                         rs.getLong("id"),
                         rs.getString("password"),
-                        rs.getString("role"),
                         rs.getInt("failed_attempts"),
                         lockedUntil == null ? null : lockedUntil.toInstant());
             }
@@ -105,23 +104,33 @@ public final class UserDAO {
      * Fully parameterized: the scheme, table and column names are constants;
      * every value is bound.
      *
+     * <p>The lockout window escalates with the failure count past the
+     * threshold instead of being a fixed length: 1 minute at the threshold,
+     * then 2, then 4, capped at {@code lockoutCapMinutes}. A short escalating
+     * delay keeps a wrong-password run from locking a known account for a long
+     * time, so an attacker who only knows a username cannot DoS it (audit #2).
+     * The cap is passed in so the policy stays in the servlet; the 1/2/4
+     * schedule is the doubling of the base minute.</p>
+     *
      * <p>MariaDB evaluates single-table UPDATE assignments left to right, so
      * the {@code locked_until} check sees the pre-update (expired?) value while
      * the threshold check sees the new {@code failed_attempts} count.</p>
      */
-    public void recordLoginFailure(long id, int maxAttempts, int lockoutMinutes)
+    public void recordLoginFailure(long id, int maxAttempts, int lockoutCapMinutes)
             throws SQLException {
         String sql = "UPDATE users SET "
                 + "failed_attempts = IF(locked_until IS NOT NULL AND locked_until <= NOW(), 1, "
                 + "failed_attempts + 1), "
                 + "locked_until = IF(failed_attempts >= ?, "
-                + "DATE_ADD(NOW(), INTERVAL ? MINUTE), NULL) "
+                + "DATE_ADD(NOW(), INTERVAL (CASE failed_attempts - ? "
+                + "WHEN 0 THEN 1 WHEN 1 THEN 2 WHEN 2 THEN 4 ELSE ? END) MINUTE), NULL) "
                 + "WHERE id = ?";
         try (Connection conn = dao.getConnection();
              PreparedStatement stmt = conn.prepareStatement(sql)) {
             stmt.setInt(1, maxAttempts);
-            stmt.setInt(2, lockoutMinutes);
-            stmt.setLong(3, id);
+            stmt.setInt(2, maxAttempts);
+            stmt.setInt(3, lockoutCapMinutes);
+            stmt.setLong(4, id);
             stmt.executeUpdate();
         }
     }

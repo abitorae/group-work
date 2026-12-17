@@ -31,13 +31,13 @@ public final class EventDAO {
     }
 
     /** An upcoming event/announcement row. */
-    public record EventRecord(long id, String title, String body,
+    public record EventRecord(String title, String body,
                               LocalDateTime startsAt) {
     }
 
     /** Returns upcoming events (starts in the future), soonest first. */
     public List<EventRecord> findUpcoming() throws SQLException {
-        String sql = "SELECT id, title, body, starts_at FROM events "
+        String sql = "SELECT title, body, starts_at FROM events "
                 + "WHERE starts_at >= NOW() ORDER BY starts_at LIMIT 20";
         List<EventRecord> out = new ArrayList<>();
         try (Connection conn = dao.getConnection();
@@ -46,7 +46,6 @@ public final class EventDAO {
                 while (rs.next()) {
                     Timestamp startsAt = rs.getTimestamp("starts_at");
                     out.add(new EventRecord(
-                            rs.getLong("id"),
                             rs.getString("title"),
                             rs.getString("body"),
                             startsAt == null ? null : startsAt.toLocalDateTime()));

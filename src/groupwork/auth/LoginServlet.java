@@ -26,8 +26,12 @@ public class LoginServlet extends HttpServlet {
     /* ---- P0 #3 brute-force lockout ---------------------------------------- */
     /** Consecutive failures that trigger a lockout. */
     private static final int MAX_FAILED_ATTEMPTS = 5;
-    /** How long a lockout lasts. */
-    private static final int LOCKOUT_MINUTES = 15;
+    /**
+     * Upper bound on the escalating lockout window. The window grows with the
+     * failure count (1, 2, 4 minutes) and is capped here, so a wrong-password
+     * run cannot lock a known account for a long time (audit #2).
+     */
+    private static final int MAX_LOCKOUT_MINUTES = 5;
 
     /** Data access for the users table; stateless, so one per servlet is fine. */
     private final UserDAO users;
@@ -73,7 +77,7 @@ public class LoginServlet extends HttpServlet {
         AuthResult result = authenticate(username, password);
         if (result.valid) {
             // P0 #1: the session is the authoritative identity. Any pre-login
-            // session (created by the /csrf fetch) is invalidated first to
+            // session (created by the page render) is invalidated first to
             // prevent session fixation, then a fresh one carries the identity.
             HttpSession old = req.getSession(false);
             if (old != null) {
@@ -81,9 +85,9 @@ public class LoginServlet extends HttpServlet {
             }
             HttpSession session = req.getSession(true);
             session.setAttribute("user", username);
-            if (result.role != null) {
-                session.setAttribute("role", result.role);
-            }
+            // Audit finding 7: carry the user id on the session so the home
+            // page can render loans without a per-view findByUsername lookup.
+            session.setAttribute("user_id", result.userId);
             // Fresh CSRF token bound to the new session.
             Csrf.ensureToken(req);
 
@@ -116,23 +120,29 @@ public class LoginServlet extends HttpServlet {
 
     /**
      * Outcome of a credential check. A database outage is not a wrong password.
-     * {@code role} is only populated when the row was read, so it can be stored
-     * on the session without a second query.
      */
     private static final class AuthResult {
         final boolean valid;
         final boolean dbError;
-        final String role;
+        final long userId;
         final boolean locked;
 
-        AuthResult(boolean valid, boolean dbError, String role) {
-            this(valid, dbError, role, false);
+        AuthResult(boolean valid, boolean dbError) {
+            this(valid, dbError, -1L, false);
         }
 
-        AuthResult(boolean valid, boolean dbError, String role, boolean locked) {
+        AuthResult(boolean valid, boolean dbError, boolean locked) {
+            this(valid, dbError, -1L, locked);
+        }
+
+        AuthResult(boolean valid, boolean dbError, long userId) {
+            this(valid, dbError, userId, false);
+        }
+
+        AuthResult(boolean valid, boolean dbError, long userId, boolean locked) {
             this.valid = valid;
             this.dbError = dbError;
-            this.role = role;
+            this.userId = userId;
             this.locked = locked;
         }
     }
@@ -153,40 +163,46 @@ public class LoginServlet extends HttpServlet {
      */
     private AuthResult authenticate(String username, String password) {
         if (username == null || password == null) {
-            return new AuthResult(false, false, null);
+            return new AuthResult(false, false);
         }
 
         UserDAO.UserRecord user;
         try {
             user = users.findByUsername(username);
         } catch (SQLException e) {
-            log("Login Query Failed: username=" + username + ", " + e.getMessage(), e);
-            return new AuthResult(false, true, null);
+            LOG.error("login_query_failed", kv("event", "login_query_failed"),
+                    kv("username", username), kv("error", e.getMessage()), e);
+            return new AuthResult(false, true);
         }
         if (user == null) {
             // Equalize timing: an unknown username must still pay one BCrypt
             // verification, otherwise response latency enumerates usernames.
             PasswordPolicy.check(password, DUMMY_HASH);
-            log("Login Failed: unknown username=" + username);
-            return new AuthResult(false, false, null);
+            LOG.warn("login_failed_unknown_user", kv("event", "login_failed_unknown_user"),
+                    kv("username", username));
+            return new AuthResult(false, false);
         }
 
-        // Locked out: reject before checking the password. The generic
-        // bad-credentials message keeps the state indistinguishable.
+        // Locked out: never verify the real password, but still pay one BCrypt
+        // check so latency does not reveal that the account is locked. The
+        // generic bad-credentials message keeps the state indistinguishable.
         if (user.isLocked(Instant.now())) {
-            log("Login blocked: account locked until " + user.lockedUntil()
-                    + ", username=" + username);
-            return new AuthResult(false, false, user.role(), true);
+            PasswordPolicy.check(password, DUMMY_HASH);
+            LOG.warn("login_blocked_locked", kv("event", "login_blocked_locked"),
+                    kv("username", username), kv("locked_until", user.lockedUntil().toString()));
+            return new AuthResult(false, false, true);
         }
 
         boolean valid;
         if (PasswordPolicy.isBcryptHash(user.passwordHash())) {
             valid = PasswordPolicy.check(password, user.passwordHash());
             if (!valid) {
-                log("Login Failed: wrong password, username=" + username);
+                LOG.warn("login_failed_wrong_password", kv("event", "login_failed_wrong_password"),
+                        kv("username", username));
             }
         } else if (!PasswordPolicy.matchesLegacyPlaintext(password, user.passwordHash())) {
-            log("Login Failed: wrong password (legacy plaintext), username=" + username);
+            LOG.warn("login_failed_legacy_plaintext", kv("event", "login_failed_legacy_plaintext"),
+                    kv("username", username));
             valid = false;
         } else {
             upgradeToBcrypt(user.id(), user.passwordHash());
@@ -195,10 +211,10 @@ public class LoginServlet extends HttpServlet {
 
         if (valid) {
             resetAttempts(user.id());
-            return new AuthResult(true, false, user.role());
+            return new AuthResult(true, false, user.id());
         }
         recordFailure(user.id());
-        return new AuthResult(false, false, user.role());
+        return new AuthResult(false, false);
     }
 
     /** Best-effort rehash: a failure here must not turn a valid login into an error. */
@@ -207,7 +223,8 @@ public class LoginServlet extends HttpServlet {
         try {
             users.upgradePassword(id, plaintext, hash);
         } catch (SQLException e) {
-            log("Password rehash failed: id=" + id + ", " + e.getMessage(), e);
+            LOG.error("password_rehash_failed", kv("event", "password_rehash_failed"),
+                    kv("user_id", id), kv("error", e.getMessage()), e);
         }
     }
 
@@ -218,9 +235,10 @@ public class LoginServlet extends HttpServlet {
      */
     private void recordFailure(long id) {
         try {
-            users.recordLoginFailure(id, MAX_FAILED_ATTEMPTS, LOCKOUT_MINUTES);
+            users.recordLoginFailure(id, MAX_FAILED_ATTEMPTS, MAX_LOCKOUT_MINUTES);
         } catch (SQLException e) {
-            log("Failed to record login failure: id=" + id + ", " + e.getMessage());
+            LOG.error("record_login_failure_failed", kv("event", "record_login_failure_failed"),
+                    kv("user_id", id), kv("error", e.getMessage()));
         }
     }
 
@@ -229,7 +247,8 @@ public class LoginServlet extends HttpServlet {
         try {
             users.resetLoginAttempts(id);
         } catch (SQLException e) {
-            log("Failed to reset login attempts: id=" + id + ", " + e.getMessage());
+            LOG.error("reset_login_attempts_failed", kv("event", "reset_login_attempts_failed"),
+                    kv("user_id", id), kv("error", e.getMessage()));
         }
     }
 

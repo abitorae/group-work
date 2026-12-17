@@ -4,7 +4,6 @@ import groupwork.auth.ClientIp;
 import groupwork.db.CatalogDAO;
 import groupwork.db.EventDAO;
 import groupwork.db.LoanDAO;
-import groupwork.db.UserDAO;
 
 import jakarta.servlet.ServletException;
 import jakarta.servlet.annotation.WebServlet;
@@ -59,11 +58,12 @@ public class HomeServlet extends HttpServlet {
     private static final DateTimeFormatter MINUTE = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm");
 
     /*
-     * Finding 14: the template is read from disk exactly once per JVM and
-     * reused for every request. The cached string is immutable; per-request
-     * substitution happens on a fresh String each time (String.replace).
+     * Finding 14 / audit finding 11: the template is read from disk exactly
+     * once in init() and reused for every request (the container completes
+     * init() before any request is served). The string is immutable;
+     * per-request substitution happens on a fresh String (String.replace).
      */
-    private static volatile String cachedTemplate;
+    private String template;
 
     /*
      * Audit finding 13: upcoming events are public, rarely-changing data that
@@ -90,7 +90,6 @@ public class HomeServlet extends HttpServlet {
     private static volatile EventsSnapshot cachedEvents;
 
     /* Stateless DAOs: one instance per servlet lifetime is safe. */
-    private final UserDAO users = new UserDAO();
     private final CatalogDAO catalog = new CatalogDAO();
     private final LoanDAO loans = new LoanDAO();
     private final EventDAO events = new EventDAO();
@@ -100,6 +99,9 @@ public class HomeServlet extends HttpServlet {
             throws IOException, ServletException {
         HttpSession session = req.getSession(false);
         String username = session == null ? null : (String) session.getAttribute("user");
+        // Audit finding 7: LoginServlet stores the user id on the session, so
+        // the home page no longer needs a per-view findByUsername lookup.
+        Long sessionUserId = session == null ? null : (Long) session.getAttribute("user_id");
         // AuthFilter guarantees this; keep a defensive redirect in case the
         // servlet is ever reached through a differently-mapped path.
         if (username == null) {
@@ -112,14 +114,12 @@ public class HomeServlet extends HttpServlet {
             query = "";
         }
 
-        long userId = -1;
+        long userId = sessionUserId == null ? -1L : sessionUserId;
         List<CatalogDAO.BookRecord> books;
         List<LoanDAO.LoanRecord> activeLoans;
         List<EventDAO.EventRecord> upcoming;
         boolean eventsCached;
         try {
-            UserDAO.UserRecord user = users.findByUsername(username);
-            userId = user == null ? -1 : user.id();
             books = catalog.search(query);
             activeLoans = userId < 0 ? List.of() : loans.findActiveByUserId(userId);
             UpcomingEvents eventResult = loadUpcomingEvents();
@@ -131,7 +131,7 @@ public class HomeServlet extends HttpServlet {
 
         // Server-render the identity from the session (never from a query param).
         String displayName = username == null ? GUEST_GREETING : username;
-        String html = loadTemplate()
+        String html = template
                 .replace(USERNAME, escape(displayName))
                 .replace(SEARCH_Q, escape(query))
                 .replace(CATALOGUE_ROWS, renderCatalogue(books))
@@ -172,28 +172,20 @@ public class HomeServlet extends HttpServlet {
     }
 
     /**
-     * Returns the home template, reading it from the servlet context only on
-     * the first call (Finding 14). Subsequent requests reuse the cached copy;
-     * the string is immutable and replaced per request, so it is safe to share.
+     * Reads the home template once at startup. Servlets are initialized by the
+     * container before any request is dispatched, so the field needs no lazy
+     * synchronization and the immutable string is safe to share.
      */
-    private String loadTemplate() throws IOException {
-        String html = cachedTemplate;
-        if (html != null) {
-            return html;
-        }
-        synchronized (HomeServlet.class) {
-            html = cachedTemplate;
-            if (html == null) {
-                try (InputStream in = getServletContext().getResourceAsStream(TEMPLATE)) {
-                    if (in == null) {
-                        throw new IOException("Home page template not found: " + TEMPLATE);
-                    }
-                    html = new String(in.readAllBytes(), StandardCharsets.UTF_8);
-                }
-                cachedTemplate = html;
+    @Override
+    public void init() throws ServletException {
+        try (InputStream in = getServletContext().getResourceAsStream(TEMPLATE)) {
+            if (in == null) {
+                throw new ServletException("Home page template not found: " + TEMPLATE);
             }
+            template = new String(in.readAllBytes(), StandardCharsets.UTF_8);
+        } catch (IOException e) {
+            throw new ServletException("Failed to load home page template: " + TEMPLATE, e);
         }
-        return html;
     }
 
     private static String renderCatalogue(List<CatalogDAO.BookRecord> books) {

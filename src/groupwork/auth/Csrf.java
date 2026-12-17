@@ -32,8 +32,8 @@ final class Csrf {
 
     /**
      * Returns the session token, creating a session and a fresh token if none
-     * exists yet. Used by the {@code /csrf} endpoint that the static login and
-     * register pages call before rendering their forms.
+     * exists yet. Used by the page servlet that renders the login/register
+     * pages and by login after a successful authentication.
      */
     static String ensureToken(HttpServletRequest req) {
         HttpSession session = req.getSession(true);
