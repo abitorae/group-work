@@ -134,3 +134,9 @@ FROM (
     UNION ALL SELECT '读书分享会：科幻之夜', '与读者共读《三体》，分享科幻阅读心得。', DATE_ADD(NOW(), INTERVAL 6 DAY)
 ) s
 WHERE NOT EXISTS (SELECT 1 FROM events);
+
+-- Idempotent migrations for pre-audit volumes: pre-audit databases already have
+-- a users table without the auth columns, so CREATE TABLE IF NOT EXISTS is a
+-- no-op there; these ALTERs add the columns on every start.
+ALTER TABLE users ADD COLUMN IF NOT EXISTS failed_attempts INT NOT NULL DEFAULT 0;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS locked_until DATETIME NULL;
