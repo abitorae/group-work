@@ -461,7 +461,7 @@ html[data-radius="soft"] { --r-sm: 5px; --r-md: 9px; --r-lg: 14px; --r-btn: 6px;
 }
 .home-section--search { grid-column: 1 / -1; }
 @media (max-width: 1023px) {
-  .workspace__grid { grid-template-columns: 1fr; }
+  .workspace__grid { grid-template-columns: minmax(0, 1fr); }
   .home-section--search { grid-column: auto; }
 }
 .home-section {
