@@ -1,8 +1,29 @@
 # API Reference
 
-Campus Library exposes two HTTP endpoints, both implemented as Jakarta Servlets
-(`src/groupwork/auth/`). All responses are HTTP 302 redirects back to the HTML
-pages; there is no JSON API. Request bodies are `application/x-www-form-urlencoded`.
+Campus Library exposes the HTTP endpoints below, implemented as Jakarta Servlets
+under `src/groupwork/auth/`, `src/groupwork/home/`, and `src/groupwork/security/`.
+Most responses are HTTP 302 redirects back to the HTML pages; there is no JSON
+API. Request bodies are `application/x-www-form-urlencoded`.
+
+## Endpoint summary
+
+| Method | Path | Servlet | Purpose |
+|--------|------|---------|---------|
+| GET | `/index.html`, `/register.html`, `/reset.html`, `/reset_confirm.html` | `CsrfTokenPageServlet` | Serve the page shell with a per-session CSRF token injected at `<!--CSRF-->`. |
+| GET | `/login` | `LoginServlet` | Redirect to `/index.html`. |
+| POST | `/login` | `LoginServlet` | Authenticate a reader. |
+| GET | `/register` | `RegisterServlet` | Redirect to `/register.html`. |
+| POST | `/register` | `RegisterServlet` | Create a reader account. |
+| GET/POST | `/logout` | `LogoutServlet` | Invalidate the session and redirect to `/index.html`. |
+| GET | `/reset` | `ResetPasswordRequestServlet` | Redirect to `/reset.html`. |
+| POST | `/reset` | `ResetPasswordRequestServlet` | Start a password reset. |
+| GET | `/reset/confirm` | `ResetPasswordServlet` | Redirect to `/reset_confirm.html`. |
+| POST | `/reset/confirm` | `ResetPasswordServlet` | Complete a password reset. |
+| GET | `/home.html` | `HomeServlet` (`AuthFilter`-protected) | Render the reader home page. |
+| POST | `/loan` | `LoanServlet` (`AuthFilter`-protected) | Checkout / return / renew / hold / release. |
+| POST | `/event` | `EventServlet` (`AuthFilter`-protected) | RSVP / cancel an RSVP. |
+| GET | `/book` | `BookServlet` | Render a book detail page. |
+| GET | `/isbn` | `IsbnServlet` | ISBN exact lookup, redirecting to `/book`. |
 
 ## POST /login
 
@@ -87,7 +108,7 @@ transformation):
 
 ## POST /reset
 
-Starts a password reset (roadmap item 5). Given a username OR email, issues a
+Starts a password reset. Given a username OR email, issues a
 single-use, 30-minute reset token and delivers the reset link.
 
 **Parameters**
@@ -148,10 +169,154 @@ and marks the token single-use.
 > cannot enumerate and invalidate every session for a user; the password change
 > is enforced on the next login.
 
+## GET/POST /logout
+
+Invalidates the current session (if any) and logs a `logout` event with the
+username and client IP. An unsigned or already-invalid session is a no-op.
+Both methods are accepted so a plain link works and a form POST also works; no
+CSRF token is required.
+
+**Success** — `302 Location: /index.html`.
+
+## GET /home.html
+
+Guarded by `AuthFilter`; an unauthenticated request is redirected to
+`/index.html?auth=required`. Renders the reader home page server-side.
+
+**Parameters**
+
+| Name             | Required | Notes |
+|------------------|----------|-------|
+| `q`              | no       | Catalogue search term (matched against title / author / subject / call number). |
+| `genre`          | no       | Facet filter on `books.subject`. |
+| `author`         | no       | Facet filter on `books.author`. |
+| `available_only` | no       | `1` shows only titles with `available_count > 0`. |
+| `page`           | no       | 1-based page number; default `1`. |
+| `per_page`       | no       | Page size; default `CatalogDAO.DEFAULT_PER_PAGE` (20), capped at 100. |
+
+The page renders catalogue rows with links to `/book?id=…`, genre/author facet
+dropdowns, available-only filter, and prev/next pagination, plus the reader's
+active loans (checkout/return/renew forms posting to `/loan`), holds/release
+forms, and upcoming events with RSVP/cancel forms posting to `/event`. Success
+and error notices come from the `?ok=` / `?error=` redirects issued by those
+servlets.
+
+## POST /loan
+
+Circulation and hold actions for the signed-in reader. Requires a session user
+and a valid CSRF token; otherwise redirects to `/index.html?auth=required` or
+`/home.html?error=invalid`.
+
+**Parameters**
+
+| Name      | Required | Notes |
+|-----------|----------|-------|
+| `action`  | yes      | One of `checkout`, `return`, `renew`, `hold`, `release_hold`. |
+| `book_id` | yes      | Positive `books.id`. |
+| `csrf`    | yes      | Session CSRF token, rendered into the home page forms. |
+
+**Success** — `302 Location: /home.html?ok=<action>`.
+
+**Failure** — `302 Location: /home.html?error=<code>`:
+
+| `error` code | Meaning |
+|--------------|---------|
+| `already_active` | The reader already has an active loan for this title. |
+| `no_availability` | No copy is currently available. |
+| `not_on_loan` | Return/renew requested for a loan the reader does not hold. |
+| `overdue` | Renewal rejected because the loan is overdue. |
+| `already_renewed` | The loan was already renewed once. |
+| `already_holding` | The reader already has a hold on this title. |
+| `queue_full` | The hold queue reached `HoldDAO.MAX_HOLDS_PER_BOOK` (10). |
+| `not_holding` | Release requested without an existing hold. |
+| `not_found` | The book id does not exist. |
+| `invalid` | Unknown action or invalid `book_id`, or a CSRF failure. |
+| `db` | Database error. |
+
+## POST /event
+
+RSVP actions for the signed-in reader. Requires a session user and a valid CSRF
+token; otherwise redirects to `/index.html?auth=required` or
+`/home.html?error=invalid`.
+
+**Parameters**
+
+| Name       | Required | Notes |
+|------------|----------|-------|
+| `action`   | yes      | `rsvp` or `cancel_rsvp`. |
+| `event_id` | yes      | Positive `events.id`. |
+| `csrf`     | yes      | Session CSRF token, rendered into the home page forms. |
+
+**Success** — `302 Location: /home.html?ok=rsvp` or
+`/home.html?ok=cancel_rsvp`.
+
+**Failure** — `302 Location: /home.html?error=<code>`:
+
+| `error` code | Meaning |
+|--------------|---------|
+| `rsvp_full` | `capacity` is non-zero and `registered_count` has reached it. |
+| `event_not_found` | The event id does not exist. |
+| `already_rsvp` | The reader already registered for this event. |
+| `not_rsvp` | Cancel requested without an existing registration. |
+| `invalid` | Unknown action or invalid `event_id`, or a CSRF failure. |
+| `db` | Database error. |
+
+Capacity `0` means unlimited. A successful RSVP/cancel invalidates the
+home-page events cache so `registered_count` refreshes immediately.
+
+## GET /book
+
+Renders a book detail page. No authentication is required to view it; borrow and
+hold controls are rendered only for signed-in readers and post to `/loan` with a
+CSRF token.
+
+**Parameters**
+
+| Name      | Required | Notes |
+|-----------|----------|-------|
+| `id`      | yes      | Positive `books.id`. Missing or invalid → `302 Location: /home.html`. |
+| `isbn`    | no       | Displayed when the page is in its "not in catalogue" state. |
+| `missing` | no       | When present, renders the "not in catalogue" state instead of looking up an id. |
+
+The detail view shows title, author, ISBN, edition, call number, genre,
+availability, the hold queue, related titles, and the borrow/hold/release
+controls. An unknown `id` renders the same "not in catalogue" state.
+
+## GET /isbn
+
+Exact ISBN lookup. The value is validated as an ISBN-10/ISBN-13; a match
+redirects to the book detail page.
+
+**Parameters**
+
+| Name   | Required | Notes |
+|--------|----------|-------|
+| `isbn` | yes      | Raw scanned or typed ISBN. |
+
+**Success** — `302 Location: /book?id=<id>` when the ISBN is valid and found.
+
+**Not found / invalid** — `302 Location: /book?isbn=<value>&missing=1`
+(plus `invalid=1` for a malformed ISBN).
+
+**Failure** — `302 Location: /home.html?error=db` on a database error.
+
+## Page mappings and filters
+
+`CsrfTokenPageServlet` serves GET on `/index.html`, `/register.html`,
+`/reset.html`, and `/reset_confirm.html`, replacing the `<!--CSRF-->` marker
+with a per-session token and setting `Cache-Control: no-store`. These pages do
+not require authentication.
+
+`web/WEB-INF/web.xml` declares `SecurityHeadersFilter` and `RateLimitFilter`
+on `/*` (web.xml-declared filters run before annotation filters such as
+`AuthFilter`). The rate limiter applies to POST `/login`, `/register`, `/reset`,
+and `/reset/confirm`, answering `429 Too Many Requests` when a client IP's
+bucket is empty.
+
 ## Notes
 
-- Both servlets set `request.setCharacterEncoding("UTF-8")` before reading
+- The POST servlets set `request.setCharacterEncoding("UTF-8")` before reading
   parameters so non-ASCII usernames are decoded correctly.
 - Error codes are surfaced to the user via the i18n string table in
-  `web/assets/i18n.js`; the mapping lives in the page scripts
-  (`web/index.html`, `web/register.html`).
+  `web/assets/i18n.js`; the mappings live in the page scripts
+  (`web/index.html`, `web/register.html`, `web/home.html`).

@@ -14,12 +14,20 @@
 
 - 登录表单（`web/index.html`）+ 登录 Servlet（`/login`），校验 MariaDB 中的用户
 - 注册表单（`web/register.html`）+ 注册 Servlet（`/register`），服务端执行 NIST 800-63B 对齐的密码策略（≥8 字符、拒绝常见弱密码、无组合规则、无 72 字节上限）并以 BCrypt 哈希存储（超长密码先做 SHA-256 预哈希）
-- 登录成功后的读者主页（`/home.html`，由 `HomeServlet` 服务端渲染，`AuthFilter` 强制登录）
+- 登录成功后的读者主页（`/home.html`，由 `HomeServlet` 服务端渲染，`AuthFilter` 强制登录）；支持馆藏检索、主题/著者分面、仅可借筛选与分页（默认每页 20 条）
+- 借阅流通（`/loan`）：借书、还书、续借与逾期状态；`LoanRecord.isOverdue()` 驱动主页逾期展示，逾期借阅禁止续借
+- 预约/预留：缺货图书可排队（`HoldDAO`，`holds` 表），`/loan` 提供 `hold` / `release_hold` 动作
+- 图书详情页（`/book`）：馆藏信息、可借状态、相关馆藏以及借阅/预约入口
+- ISBN 精确查询（`/isbn`）：命中后跳转到图书详情页
+- 活动报名（`/event`，含容量、报名与取消报名）
+- 邮箱密码重置（`/reset` 与 `/reset/confirm`，单次 30 分钟 token）
+- 中英文切换（`web/assets/i18n.js`）、每 IP 限流（`RateLimitFilter`）与安全响应头（`SecurityHeadersFilter`）
+- 登出（`/logout`）
 - 统一错误页（`web/error.html`，由 `web/WEB-INF/web.xml` 映射 404 / 500 / 未捕获异常）
 - Maven WAR 构建（`target/ROOT.war`，部署为 Tomcat 10 的 `/`）
 - 两个镜像：应用（`Dockerfile`，Tomcat + headless JRE 21）与数据库（`Dockerfile.db`，MariaDB 11 + 初始化 schema）
 - 两条等效的部署路径：`docker-compose.yml` 与 `pod.yaml`
-- CI：GitHub Actions 构建应用镜像并推送到 GHCR
+- CI：GitHub Actions 运行测试、构建两个镜像、Trivy 扫描、生成 SBOM 并推送 GHCR（详见下文）
 
 ## 日志 / Logging
 
@@ -31,13 +39,23 @@
 
 ```
 web/
-├── index.html register.html home.html error.html   # 4 个页面（登录 / 注册 / 读者主页 / 错误）
-├── favicon.ico                                     # 站点图标
-├── css/main.css                                    # 页面样式（暖纸 + 图书馆绿）
-├── assets/system.css                               # 设计系统基础样式
-├── assets/motion.css / motion.js                   # 入场与微动效
-└── WEB-INF/web.xml                                 # 错误页映射
+├── index.html                    # 登录页（CSRF 由 CsrfTokenPageServlet 注入）
+├── register.html                 # 注册页（含邮箱字段）
+├── reset.html                    # 申请密码重置
+├── reset_confirm.html            # 设置新密码（token 来自重置链接）
+├── home.html                     # 读者主页（HomeServlet 服务端渲染）
+├── book.html                     # 图书详情页（BookServlet 服务端渲染）
+├── error.html                    # 统一错误页（404 / 500 / 未捕获异常）
+├── favicon.ico                   # 站点图标
+├── css/main.css                  # 页面样式（暖纸 + 图书馆绿）
+├── assets/system.css             # 设计系统基础样式
+├── assets/motion.css / motion.js # 入场与微动效
+├── assets/i18n.js                # 中英文文案切换（localStorage + langchange 事件）
+├── META-INF/context.xml          # Tomcat 上下文：SameSite Cookie + JNDI DataSource
+└── WEB-INF/web.xml               # 错误页映射 + SecurityHeadersFilter / RateLimitFilter 声明
 ```
+
+`index.html`、`register.html`、`reset.html`、`reset_confirm.html` 由 `CsrfTokenPageServlet` 在服务端渲染 CSRF token；`home.html`、`book.html` 分别由 `HomeServlet`、`BookServlet` 渲染；其余静态资源由容器直接提供。
 
 **主题**：暖纸底色（`#f3ede0`）、图书馆绿主色、衬线展示字体、馆藏卡片与书脊装饰；品牌标记为一本翻开的书
 （“校园图书馆 / Campus Library”）。
@@ -46,20 +64,28 @@ web/
 
 ```
 group-work/
-├── src/groupwork/auth/    # Servlet（LoginServlet、RegisterServlet）
-├── src/groupwork/db/      # 数据库辅助类（Dao）
-├── web/                   # 4 个页面 + css/ + assets/（设计套件）+ favicon.ico + WEB-INF/web.xml
-├── db/schema.sql          # 幂等 schema（不预置任何登录账号；首个账号经 /register 创建）
-├── Dockerfile             # 应用镜像：Maven 构建 → Tomcat 10 + headless JRE 21
-├── Dockerfile.db          # 数据库镜像：mariadb:11 + db/schema.sql
-├── docker-compose.yml     # db + app，健康检查，DB_URL=jdbc:mariadb://db:3306/groupwork
-├── pod.yaml               # podman 原生等效配置（Pod 规范；podman kube play 不支持 startup/readiness probe）
-├── entrypoint.sh          # 容器入口：导出 DB 环境变量，等待 DB（可选），exec catalina.sh run
-├── .env.example           # 环境变量模板（compose CLI 会读取 .env 做 ${VAR} 插值）
-├── .dockerignore          # 构建上下文排除项
-├── pom.xml                # Maven（war，Java 21，jakarta.servlet-api，mariadb-java-client，jbcrypt）
-├── podman.md              # Podman 使用说明（中文）
-└── .github/workflows/build.yml   # 构建并推送到 GHCR（push 到 main + 每日定时）
+├── src/groupwork/auth/     # LoginServlet、RegisterServlet、LogoutServlet、ResetPasswordRequestServlet、ResetPasswordServlet、Csrf、CsrfTokenPageServlet、AuthFilter、ClientIp、PasswordPolicy、MailConfig、ResetToken
+├── src/groupwork/db/       # Dao、UserDAO、CatalogDAO、LoanDAO、HoldDAO、EventDAO
+├── src/groupwork/home/     # HomeServlet、BookServlet、IsbnServlet、LoanServlet、EventServlet、Isbn
+├── src/groupwork/security/ # SecurityHeadersFilter、RateLimitFilter
+├── src/test/java/          # 19 个测试类（单元测试 + Testcontainers 集成测试）
+├── src/main/resources/     # logback.xml + breached-passwords.txt
+├── web/                    # 7 个页面 + css/ + assets/ + favicon.ico + META-INF/context.xml + WEB-INF/web.xml
+├── db/schema.sql           # 幂等 schema（users / books / loans / events / holds / event_rsvps / password_reset_tokens；不预置任何登录账号，首个账号经 /register 创建）
+├── db/schema.cnf           # 数据库客户端初始化配置（UTF-8）
+├── docs/adr/               # 架构决策记录 0001–0004
+├── docs/api.md             # HTTP 端点参考
+├── README.en.md            # 英文版 README（与本文事实一致）
+├── Dockerfile              # 应用镜像：Maven 构建 → Tomcat 10 + headless JRE 21
+├── Dockerfile.db           # 数据库镜像：mariadb:11 + db/schema.sql
+├── docker-compose.yml      # db + app，健康检查，DB_URL=jdbc:mariadb://db:3306/groupwork
+├── pod.yaml                # podman 原生等效配置（Pod 规范；podman kube play 不支持 startup/readiness probe）
+├── entrypoint.sh           # 容器入口：导出 DB 环境变量，等待 DB（可选），生成 JNDI ROOT.xml，exec catalina.sh run
+├── .env.example            # 环境变量模板（compose CLI 会读取 .env 做 ${VAR} 插值）
+├── .dockerignore           # 构建上下文排除项
+├── pom.xml                 # Maven（war，Java 21，jakarta.servlet-api，mariadb-java-client，jbcrypt，logback/logstash JSON 日志，Jackson BOM；测试 JUnit 5 / Mockito / Testcontainers）
+├── podman.md               # Podman 使用说明（中文）
+└── .github/workflows/build.yml   # 测试、构建、Trivy 扫描、SBOM、推送 GHCR
 ```
 
 > **`target/` 是 Maven 构建产物目录，请勿提交到版本库、也不要作为静态目录对外提供。**
@@ -104,7 +130,9 @@ export DB_PASSWORD="groupwork_pw"
               driverClassName="org.mariadb.jdbc.Driver"
               url="jdbc:mariadb://db:3306/groupwork"
               username="groupwork" password="REAL_PASSWORD"
-              maxTotal="10" maxIdle="5" maxWaitMillis="5000"/>
+              maxTotal="25" maxIdle="5" maxWaitMillis="5000"
+              removeAbandonedOnBorrow="true" removeAbandonedTimeout="60"
+              logAbandoned="true"/>
 </Context>
 ```
 
@@ -114,7 +142,7 @@ export DB_PASSWORD="groupwork_pw"
 > `$CATALINA_BASE/conf/Catalina/localhost/ROOT.xml`（compose 的 host 为 `db`，Podman 为 Pod 内
 > `127.0.0.1`）。只有裸 Tomcat 部署才需要按上面的 XML 手动覆盖。
 
-应用需要一个包含 `users` 表的 `groupwork` 数据库，可用 `db/schema.sql` 初始化：
+应用需要一个 `groupwork` 数据库（`users`、`books`、`loans`、`events`、`holds`、`event_rsvps`、`password_reset_tokens` 等表），可用 `db/schema.sql` 初始化：
 
 ```sh
 mariadb -u root -p < db/schema.sql
@@ -125,7 +153,8 @@ mariadb -u root -p < db/schema.sql
 ## 使用 Docker 运行（compose）
 
 ```sh
-docker compose up -d --build
+cp .env.example .env
+docker compose up -d
 # schema.sql 不预置任何登录账号。首次部署先注册一个账号（密码自选，须满足
 # NIST 800-63B 策略），再用它登录。/register 与 /login 都会校验 CSRF，
 # token 由服务端渲染进页面（<!--CSRF--> 标记），所以先 GET 页面并用 cookie
@@ -154,6 +183,8 @@ curl -i -b "$JAR" -c "$JAR" -L \
 # 同源，curl 的 cookie jar 会正常携带，无需额外处理。
 ```
 
+`docker-compose.yml` 的两个服务只声明 `image:` 并设置 `pull_policy: always`，因此 `docker compose up -d` 会直接拉取 GHCR 镜像；`--build` 没有效果。如需本地构建，请给两个服务加上 `build:`，或手动执行 `docker build -t ghcr.io/abitorae/group-work:latest .` 与 `docker build -f Dockerfile.db -t ghcr.io/abitorae/group-work-db:latest .` 后再 `docker compose up -d`。
+
 清理：
 
 ```sh
@@ -165,10 +196,10 @@ docker compose down        # 加 -v 可同时删除 db-data 数据卷
 ## 使用 Podman 运行（kube play）
 
 ```sh
-podman build -f Dockerfile    -t groupwork-app:latest .
-podman build -f Dockerfile.db -t groupwork-db:latest .
-podman kube play pod.yaml
+podman kube play pod.yaml   # 直接拉取 pod.yaml 中声明的 GHCR 镜像
 ```
+
+`pod.yaml` 引用的镜像名是 `ghcr.io/abitorae/group-work:latest` 与 `ghcr.io/abitorae/group-work-db:latest`，因此无需本地构建。若要使用本地构建的镜像，请先按这两个名字打标签（`podman build -f Dockerfile -t ghcr.io/abitorae/group-work:latest .` 和 `podman build -f Dockerfile.db -t ghcr.io/abitorae/group-work-db:latest .`），再执行 `podman kube play pod.yaml`；否则本地标签不会被引用。
 
 清理：
 
@@ -186,6 +217,9 @@ Pod 没有 `depends_on`；`podman kube play` 仅支持 `livenessProbe`（`startu
 | `DB_NAME`      | `groupwork`                                   | 信息性        | 由 `entrypoint.sh` 导出；应用与数据库镜像均不读取 |
 | `DB_USER`      | `groupwork`（compose 中来自 `.env`）          | 容器入口 / 数据库 / JNDI | MariaDB 应用用户；JNDI 覆盖中的 `username`；compose 用 `${DB_USER:?}` / `${MARIADB_USER:?}` 插值 |
 | `DB_PASSWORD`  | `groupwork_pw`（compose 中来自 `.env`）       | 容器入口 / 数据库 / JNDI | MariaDB 应用用户密码；JNDI 覆盖中的 `password`；compose 用 `${DB_PASSWORD:?}` / `${MARIADB_PASSWORD:?}` 插值，未设置 `.env` 会报错 |
+| `MARIADB_USER` | `groupwork`（来自 `.env`）                    | 数据库（compose） | 仅 compose 的 db 服务使用；`${MARIADB_USER:?}` 未设置会报错 |
+| `MARIADB_PASSWORD` | `groupwork_pw`（来自 `.env`）             | 数据库（compose） | 仅 compose 的 db 服务使用；`${MARIADB_PASSWORD:?}` 未设置会报错 |
+| `MARIADB_ROOT_PASSWORD` | `root_pw`（来自 `.env`）              | 数据库（compose） | 仅 compose 的 db 服务使用；MariaDB root 密码；`${MARIADB_ROOT_PASSWORD:?}` 未设置会报错 |
 | `DB_JNDI_RESOURCE` | `1`（compose / pod.yaml），未设置时关闭    | 容器入口      | 设为 `1` 时 `entrypoint.sh` 生成 `$CATALINA_BASE/conf/Catalina/localhost/ROOT.xml` JNDI 覆盖；裸 `docker run` / `podman run` 无需设置（沿用 WAR 内 `context.xml`） |
 | `CATALINA_BASE` | `/etc/tomcat10`（镜像 ENV）                 | Tomcat / 容器入口 | ROOT.xml 生成位置；compose / pod.yaml 显式设置以与 Dockerfile 保持一致 |
 | `WAIT_FOR_DB`  | `1`（compose / pod.yaml），未设置时为不等待   | 容器入口      | 设为 `1` 时启动 Tomcat 前先用 `nc` 等待 DB 端口；独立 `docker run` / `podman run` 需自行设置 |
@@ -194,66 +228,64 @@ Pod 没有 `depends_on`；`podman kube play` 仅支持 `livenessProbe`（`startu
 
 ## 测试 / Testing
 
-Maven 测试套件（`mvn test`）覆盖认证相关代码：
+Maven 测试套件（`mvn test`）共 **19 个测试类**（17 个单元测试 + 2 个集成测试）：
 
-- **单元测试**（无需容器，始终运行）：`PasswordPolicyTest` 覆盖全部密码规则
-  （最小长度、NUL/纯空白拒绝、泄露密码名单大小写不敏感、BCrypt 72 字节预哈希边界）；
-  `UserDAOUnitTest` 使用 Mockito 校验 DAO 的 SQL 与锁定计数逻辑。
-- **集成测试**（Testcontainers，需要 Docker）：`UserDAOIT` 在 Testcontainers 拉起的
-  真实 MariaDB 上验证 DAO —— 插入/查询、重复用户名拒绝、N 次失败后锁定、计数重置。
-  该类**依赖容器**：没有 Docker 守护进程时通过 JUnit assumption 跳过（不会判为失败）。
-  CI 有 Docker 会运行；本机可能没有。
-- **Servlet 级认证流程测试**为已记录的 TODO（`AuthFlowServletIT`，已禁用）——
-  需要反射注入 DAO 或内嵌 Servlet 容器。
+- **单元测试**（无需容器，始终运行）：`PasswordPolicyTest`、`CsrfTest`、`ClientIpTest`、`LoginServletTest`、`RegisterServletTest`、`ResetPasswordRequestServletTest`、`ResetPasswordServletTest`、`UserDAOUnitTest`、`LoanDAOUnitTest`、`HoldDAOUnitTest`、`EventDAOUnitTest`、`CatalogDAOPaginationTest`、`HomeServletEscapeTest`、`HomeServletLoanRenderTest`、`LoanServletTest`、`IsbnTest`、`RateLimitFilterTest`。Servlet 级流程测试覆盖 `LoginServletTest`、`RegisterServletTest`、`ResetPassword*Test`、`LoanServletTest`；**不存在** `AuthFlowServletIT` 这样的 TODO。
+- **集成测试**（Testcontainers，需要 Docker）：`UserDAOIT`、`LoanDAOIT` 在 Testcontainers 拉起的真实 `mariadb:11` 上验证 DAO —— 插入/查询、重复用户名拒绝、N 次失败后锁定、计数重置，以及借书/还书/续借循环。这两个类**依赖容器**：没有 Docker 守护进程时通过 JUnit assumption 跳过（不会判为失败）。CI 有 Docker 会运行；本机可能没有。
+- **Surefire 配置**：`pom.xml` 的 Surefire 把 `**/*IT.java` 纳入测试（`pom.xml:142–147`）。
 
 使用便携工具链运行：
 
 ```sh
-mvn -o clean test -DfailIfNoTests=false
+mvn clean test -DfailIfNoTests=false
 ```
+
+（`-o` 离线模式只有在本地 `~/.m2` 缓存完整时才可用；CI 使用非离线构建。）
 
 基于容器的测试需要 Docker（Testcontainers 拉取 `mariadb:11`）；纯单元测试不需要。
 
 ## CI
 
-`.github/workflows/build.yml` 在每次 push 到 `main` 以及每日定时任务（`0 2 * * *`）时构建应用镜像并推送到 GHCR：
+`.github/workflows/build.yml`（名称 “Build, Test and Scan Docker Images”）在 push 到 `main`、pull request、手动 `workflow_dispatch` 以及每日定时任务（`0 2 * * *`）时运行：
 
-```
-ghcr.io/abitorae/group-work:latest
-```
+- **测试**：`mvn -B -ntp -DfailIfNoTests=false test`，打印并上传 `target/surefire-reports`（`surefire-reports` artifact）。
+- **镜像构建**：构建应用镜像（`Dockerfile`）与数据库镜像（`Dockerfile.db`）。
+- **安全扫描与 SBOM**：Trivy 对应用镜像做 CRITICAL/HIGH（仅可修复项）门禁，报告打印并上传（`trivy-app-report`），同时生成 CycloneDX SBOM 并上传（`group-work-app-sbom`）。
+- **发布**：非 PR 事件推送到 GHCR 的 `ghcr.io/<owner>/group-work` 与 `ghcr.io/<owner>/group-work-db`，标签为 `:latest` 与 `:cache-<short-sha>`（本仓库为 `ghcr.io/abitorae/...`）。
 
 ## 功能路线图 / Roadmap
 
-> 当前门户能做什么、最大的缺口是什么：`loans` 表在代码里是**只读**的——`LoanDAO` 只有查询方法，从不插入或更新——因此门户展示的借阅记录只能来自 schema 种子数据，读者永远无法真正借书、还书或续借，而界面文案已经承诺了“续借”。
+> 状态截至 2026-12：条目 1–10 已全部实现；`loans` 不再只读，读者可以借书、还书、续借，并可预约缺货图书。
 
-**MUST（门户尚不能流通图书）**
+**已完成（2026-12）**
 
-1. **借书流程**。读者能看到可借副本却无法借阅；借阅行只来自 schema 种子。新增 `CheckoutServlet`、`LoanDAO` 插入（含 `due_date` 与“单活跃借阅”守卫）、递减 `books.available_count`、主页行、i18n 键。中等。
-2. **还书流程**。`returned_at` 已存在但无人写入，可借数量永不恢复。`LoanDAO` 更新 + 还书 Servlet、递增 `available_count`。小-中，依赖 1。
-3. **续借**。界面已承诺但无代码。`LoanDAO` 更新 `due_date`，带“未逾期且仅一次”守卫。小，依赖 1。
-4. **逾期处理**。`due_date` 只展示从不评估；逾期借阅无状态显示，续借也不被阻止。小，依赖 1。
-5. **邮箱密码重置**。`users.email` 从不采集，也没有找回路径。注册加邮箱字段、带 token 的重置 Servlet、SMTP 依赖。中，与 11 共享邮件基础设施。
+| # | 功能 | 交付内容 |
+|---|------|----------|
+| 1 | 借书流程 | `LoanDAO.checkout()`（`LoanDAO.java:98`）、`/loan` 的 `checkout` 动作、递减 `books.available_count`、主页借阅行 |
+| 2 | 还书流程 | `LoanDAO.returnBook()`（`:136`）、`/loan` 的 `return` 动作、恢复 `available_count` |
+| 3 | 续借 | `LoanDAO.renew()`（`:174`）、`loans.renewed` 列（`db/schema.sql:147`）、未逾期且仅一次守卫 |
+| 4 | 逾期处理 | `LoanRecord.isOverdue()`（`LoanDAO.java:56`）、主页逾期状态、逾期借阅禁止续借 |
+| 5 | 邮箱密码重置 | `ResetPasswordRequestServlet`（`/reset`）、`ResetPasswordServlet`（`/reset/confirm`）、`password_reset_tokens` 表（`db/schema.sql:156`）、`MailConfig`、注册页邮箱字段（`web/register.html:90`） |
+| 6 | 缺货图书预约/预留 | `HoldDAO.placeHold()`（`:65`）/`releaseHold()`（`:98`）、`holds` 表（`db/schema.sql:193`）、`/loan` 的 `hold` / `release_hold` 动作 |
+| 7 | 图书详情页 | `BookServlet`（`/book`）、`web/book.html`、`CatalogDAO.findById()`（`:154`）/`findRelated()`（`:191`）；仅 `cover_url` 列仍未加入 |
+| 8 | 搜索分页与主题分面 | `CatalogDAO.search(term, genre, author, availableOnly, page, perPage)`（`:93`）、`DEFAULT_PER_PAGE=20`、`facets()`（`:149`）、`CatalogDAOPaginationTest` |
+| 9 | ISBN 精确查询 | `IsbnServlet`（`/isbn`）、`CatalogDAO.findByIsbn()`（`:170`）、`IsbnTest` |
+| 10 | 活动报名（含容量） | `EventServlet`（`/event`）、`EventDAO.rsvp()`（`:92`）/`cancelRsvp()`（`:123`）、`event_rsvps` 表（`db/schema.sql:215`）、`capacity` / `registered_count` 列（`:212–213`） |
 
-**SHOULD**
+**待实现**
 
-6. **缺货图书的预约/预留**。新增 `holds` 表与 `HoldDAO`。大，依赖 1。
-7. **图书详情页**（封面、ISBN、馆藏）。新增 `BookServlet` + 图书页、`CatalogDAO` 查询、`cover_url` 列。中。
-8. **搜索分页与主题分面**；当前搜索固定 50 行、无 offset。中。
-9. **ISBN 精确查询**；唯一的 `isbn` 列已播种但搜索从不匹配。小。
-10. **活动报名（含容量）**。新增 `event_registrations` 表与 `capacity` 列。中。
-11. **通知渠道**（先站内、后邮件）。新增 `notifications` 表与主页角标。中-大，依赖 4、6、10。
-12. **管理员/馆员控制台**（加书、建活动、处理还书）+ 操作审计日志。当前未使用的 `role` 列正是其天然消费者。大，依赖 1 和 2。
-13. **健康/就绪端点**；`podman kube play` 会丢弃 Kubernetes 探针。小。
-14. **Content-Security-Policy 响应头**；目前仅被应移到外部文件的内联脚本阻塞。中。
-15. **会话加固**：显式超时、绝对上限、TLS 终结处的 Secure 标志。小。
-16. **针对课堂时间突发流量、25 连接池的负载测试**。小。
-
-**NICE TO HAVE**
-
-17. **馆员的 TOTP 双因素认证**（待管理控制台就绪）。中，依赖 12。
-18. **由已还借阅推导的阅读历史**。小，依赖 2。
-19. **个人资料页**，让闲置的 `display_name` 与 `email` 列有消费者。小-中，依赖 5。
-20. **指标端点与结构化日志投递**，让运维能看到连接池耗尽与突发延迟。中，依赖 13。
+| # | 功能 | 备注 |
+|---|------|------|
+| 11 | 通知渠道（先站内、后邮件） | 新增 `notifications` 表与主页角标；依赖 4、6、10 |
+| 12 | 管理员/馆员控制台（加书、建活动、处理还书）+ 操作审计日志 | 当前未使用的 `role` 列正是其天然消费者；依赖 1、2 |
+| 13 | 健康/就绪端点 | `podman kube play` 会丢弃 Kubernetes 探针 |
+| 14 | Content-Security-Policy 响应头 | 仍需把内联脚本移到外部文件 |
+| 15 | 会话加固：显式超时、绝对上限、TLS 终结处的 Secure 标志 | |
+| 16 | 针对课堂时间突发流量、`maxTotal=25` 连接池的负载测试 | |
+| 17 | 馆员的 TOTP 双因素认证 | 待管理控制台就绪；依赖 12 |
+| 18 | 由已还借阅推导的阅读历史 | 依赖 2 |
+| 19 | 个人资料页 | `display_name` 仍未使用；`email` 已用于密码重置（条目 5） |
+| 20 | 指标端点与结构化日志投递 | 让运维能看到连接池耗尽与突发延迟；依赖 13 |
 
 **已否决（一行一条）**：REST/JSON API 层（ADR 0002 在此规模拒绝框架，且无外部消费者）；英文 i18n 切换（`web/assets/i18n.js` 已完成）；全文检索引擎如 Elasticsearch（此规模下索引化 LIKE + 分页已足够）；罚款/费用（本仓库无计费渠道）；外部封面图 API（经管理控制台填充 `cover_url` 列更简单）；Secure cookie 标志（为纯 HTTP 开发工具链有意关闭，见 `web/META-INF/context.xml`）。
 
@@ -264,7 +296,7 @@ ghcr.io/abitorae/group-work:latest
 ## 说明 / 已知不足
 
 - 密码使用 **BCrypt** 哈希存储（`cost=10`）；旧版本遗留的明文行会在首次成功登录时自动升级为哈希，无需手动迁移。
-- 数据库连接使用 **JNDI DataSource 连接池**（Tomcat DBCP2，`maxTotal=10`），不再是每次请求新建 `DriverManager` 连接。连接参数在 `web/META-INF/context.xml`；容器部署（compose / podman）由 `entrypoint.sh` 在 `DB_JNDI_RESOURCE=1` 时自动生成 `$CATALINA_BASE/conf/Catalina/localhost/ROOT.xml` 覆盖，裸 Tomcat 部署才需手动创建。
-- `web/WEB-INF/web.xml` 仅声明错误页（Servlet 通过 `@WebServlet` 注册）。
-- `home.html` 是受 `AuthFilter` 保护的读者主页，由 `HomeServlet` 服务端渲染：从会话读取用户名（不再通过 URL 参数传递），提供馆藏检索（`?q=`）、我的借阅与近期活动；未登录访问会被重定向到 `/index.html?auth=required`。
+- 数据库连接使用 **JNDI DataSource 连接池**（Tomcat DBCP2，`maxTotal=25`，`maxIdle=5`，`maxWaitMillis=5000`，并在借出时回收泄漏连接），不再是每次请求新建 `DriverManager` 连接。连接参数在 `web/META-INF/context.xml`；容器部署（compose / podman）由 `entrypoint.sh` 在 `DB_JNDI_RESOURCE=1` 时自动生成 `$CATALINA_BASE/conf/Catalina/localhost/ROOT.xml` 覆盖，裸 Tomcat 部署才需手动创建。
+- `web/WEB-INF/web.xml` 声明错误页，以及 `SecurityHeadersFilter` / `RateLimitFilter`（Web 过滤器顺序：web.xml 声明的过滤器先于注解注册的过滤器执行）；其余 Servlet/Filter 通过 `@WebServlet` / `@WebFilter` 注册。
+- `home.html` 是受 `AuthFilter` 保护的读者主页，由 `HomeServlet` 服务端渲染：从会话读取用户名（不再通过 URL 参数传递），提供馆藏检索（`?q=`）、主题/著者分面、仅可借筛选、分页（`page` / `per_page`，默认每页 20 条）、我的借阅（借书/还书/续借）、预约/释放预约、近期活动与报名/取消报名，以及图书详情链接；未登录访问会被重定向到 `/index.html?auth=required`。
 - `target/` 不应提交或被直接对外提供（见上文说明）。

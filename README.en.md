@@ -14,12 +14,20 @@ paper + library-green theme, serif display type, and a catalogue-card brand mark
 
 - Login form (`web/index.html`) + login servlet (`/login`) validating against MariaDB
 - Registration form (`web/register.html`) + servlet (`/register`) with a server-side NIST 800-63B-aligned password policy (>=8 chars, rejects common breached passwords, no composition rules, no 72-byte cap) and BCrypt hashing (long passwords are SHA-256 pre-hashed)
-- Reader home page (`/home.html`) reached after a successful login, server-rendered by `HomeServlet` and guarded by `AuthFilter`
+- Reader home page (`/home.html`) reached after a successful login, server-rendered by `HomeServlet` and guarded by `AuthFilter`; supports catalogue search, genre/author facets, available-only filtering, and pagination (20 per page by default)
+- Circulation (`/loan`): checkout, return, renewal, and overdue state; `LoanRecord.isOverdue()` drives the overdue display and blocks renewal
+- Holds/reservations: out-of-stock titles can be queued (`HoldDAO`, `holds` table); `/loan` exposes `hold` / `release_hold`
+- Book detail page (`/book`): holdings, availability, related titles, and borrow/hold entry points
+- ISBN exact lookup (`/isbn`) redirecting to the book detail page
+- Event RSVP (`/event`) with capacity, sign-up, and cancellation
+- Email password reset (`/reset` and `/reset/confirm`, single-use 30-minute token)
+- Bilingual zh/en toggle (`web/assets/i18n.js`), per-IP rate limiting (`RateLimitFilter`), and security response headers (`SecurityHeadersFilter`)
+- Logout (`/logout`)
 - Shared error page (`web/error.html`, mapped in `web/WEB-INF/web.xml` for 404 / 500 / uncaught exceptions)
 - Maven WAR build (`target/ROOT.war`, deployed as `/` on Tomcat 10)
 - Two images: app (`Dockerfile`, Tomcat + headless JRE) and db (`Dockerfile.db`, MariaDB 11 + seeded schema)
 - Two equivalent deployment paths: `docker-compose.yml` and `pod.yaml`
-- CI: GitHub Actions builds and pushes the app image to GHCR
+- CI: GitHub Actions runs tests, builds both images, Trivy scan, SBOM generation, and GHCR push (details below)
 
 ## Logging
 
@@ -32,13 +40,23 @@ All static assets live under `web/`, which is also the WAR's webcontent root (se
 
 ```
 web/
-├── index.html register.html home.html error.html   # the 4 pages (login / register / reader home / error)
-├── favicon.ico                                     # site icon
-├── css/main.css                                    # page styles (warm paper + library green)
-├── assets/system.css                               # design-system base styles
-├── assets/motion.css / motion.js                   # entrance + micro-motion
-└── WEB-INF/web.xml                                 # error-page mapping
+├── index.html                    # login page (CSRF injected by CsrfTokenPageServlet)
+├── register.html                 # registration page (includes email field)
+├── reset.html                    # request a password reset
+├── reset_confirm.html            # set a new password (token from the reset link)
+├── home.html                     # reader home page (server-rendered by HomeServlet)
+├── book.html                     # book detail page (server-rendered by BookServlet)
+├── error.html                    # shared error page (404 / 500 / uncaught exceptions)
+├── favicon.ico                   # site icon
+├── css/main.css                  # page styles (warm paper + library green)
+├── assets/system.css             # design-system base styles
+├── assets/motion.css / motion.js # entrance + micro-motion
+├── assets/i18n.js                # zh/en string toggle (localStorage + langchange event)
+├── META-INF/context.xml          # Tomcat context: SameSite cookie + JNDI DataSource
+└── WEB-INF/web.xml               # error-page mappings + SecurityHeadersFilter / RateLimitFilter declarations
 ```
+
+`index.html`, `register.html`, `reset.html`, and `reset_confirm.html` are server-rendered with a CSRF token by `CsrfTokenPageServlet`; `home.html` and `book.html` are rendered by `HomeServlet` and `BookServlet`; the remaining static assets are served directly by the container.
 
 **Theme**: warm paper background (`#f3ede0`), library-green primary, serif display type, catalogue
 cards and book-spine ornament; the brand mark is an open book ("校园图书馆 / Campus Library").
@@ -47,20 +65,28 @@ cards and book-spine ornament; the brand mark is an open book ("校园图书馆 
 
 ```
 group-work/
-├── src/groupwork/auth/    # Servlets (LoginServlet, RegisterServlet)
-├── src/groupwork/db/      # DB helper (Dao)
-├── web/                   # 4 pages + css/ + assets/ (design kit) + favicon.ico + WEB-INF/web.xml
-├── db/schema.sql          # Idempotent schema (no login account seeded; create the first via /register)
-├── Dockerfile             # App image: Maven build → Tomcat 10 + headless JRE 21
-├── Dockerfile.db          # DB image: mariadb:11 + db/schema.sql
-├── docker-compose.yml     # db + app, healthcheck, DB_URL=jdbc:mariadb://db:3306/groupwork
-├── pod.yaml               # podman-native equivalent (Pod spec; podman kube play supports only livenessProbe)
-├── entrypoint.sh          # Container entrypoint: export DB env, wait for DB (optional), exec catalina.sh run
-├── .env.example           # Environment variable template (the Compose CLI reads .env for ${VAR} interpolation)
-├── .dockerignore          # Build-context exclusions
-├── pom.xml                # Maven (war, Java 21, jakarta.servlet-api, mariadb-java-client, jbcrypt)
-├── podman.md              # Podman usage notes (Chinese)
-└── .github/workflows/build.yml   # Build + push to GHCR (push to main + nightly)
+├── src/groupwork/auth/     # LoginServlet, RegisterServlet, LogoutServlet, ResetPasswordRequestServlet, ResetPasswordServlet, Csrf, CsrfTokenPageServlet, AuthFilter, ClientIp, PasswordPolicy, MailConfig, ResetToken
+├── src/groupwork/db/       # Dao, UserDAO, CatalogDAO, LoanDAO, HoldDAO, EventDAO
+├── src/groupwork/home/     # HomeServlet, BookServlet, IsbnServlet, LoanServlet, EventServlet, Isbn
+├── src/groupwork/security/ # SecurityHeadersFilter, RateLimitFilter
+├── src/test/java/          # 19 test classes (unit + Testcontainers integration)
+├── src/main/resources/     # logback.xml + breached-passwords.txt
+├── web/                    # 7 pages + css/ + assets/ + favicon.ico + META-INF/context.xml + WEB-INF/web.xml
+├── db/schema.sql           # Idempotent schema (users / books / loans / events / holds / event_rsvps / password_reset_tokens; no login account seeded; create the first via /register)
+├── db/schema.cnf           # DB client init config (UTF-8)
+├── docs/adr/               # Architecture decision records 0001–0004
+├── docs/api.md             # HTTP endpoint reference
+├── README.en.md            # English README (kept consistent with this file)
+├── Dockerfile              # App image: Maven build → Tomcat 10 + headless JRE 21
+├── Dockerfile.db           # DB image: mariadb:11 + db/schema.sql
+├── docker-compose.yml      # db + app, healthcheck, DB_URL=jdbc:mariadb://db:3306/groupwork
+├── pod.yaml                # podman-native equivalent (Pod spec; podman kube play supports only livenessProbe)
+├── entrypoint.sh           # Container entrypoint: export DB env, wait for DB (optional), generate JNDI ROOT.xml, exec catalina.sh run
+├── .env.example            # Environment variable template (the Compose CLI reads .env for ${VAR} interpolation)
+├── .dockerignore           # Build-context exclusions
+├── pom.xml                 # Maven (war, Java 21, jakarta.servlet-api, mariadb-java-client, jbcrypt, logback/logstash JSON logging, Jackson BOM; tests JUnit 5 / Mockito / Testcontainers)
+├── podman.md               # Podman usage notes (Chinese)
+└── .github/workflows/build.yml   # Test, build, Trivy scan, SBOM, GHCR push
 ```
 
 > **`target/` is the Maven build-output directory — do not commit it and do not serve it as static
@@ -108,7 +134,9 @@ secrets in the WAR or commit them. Example:
               driverClassName="org.mariadb.jdbc.Driver"
               url="jdbc:mariadb://db:3306/groupwork"
               username="groupwork" password="REAL_PASSWORD"
-              maxTotal="10" maxIdle="5" maxWaitMillis="5000"/>
+              maxTotal="25" maxIdle="5" maxWaitMillis="5000"
+              removeAbandonedOnBorrow="true" removeAbandonedTimeout="60"
+              logAbandoned="true"/>
 </Context>
 ```
 
@@ -119,7 +147,7 @@ secrets in the WAR or commit them. Example:
 > `DB_PASSWORD` before starting Tomcat (host `db` in compose, `127.0.0.1` inside the
 > Podman pod). Only stand-alone Tomcat deploys need the manual override above.
 
-The app expects a `groupwork` database with a `users` table. Initialize it from `db/schema.sql`:
+The app expects a `groupwork` database (`users`, `books`, `loans`, `events`, `holds`, `event_rsvps`, `password_reset_tokens`, and related tables). Initialize it from `db/schema.sql`:
 
 ```sh
 mariadb -u root -p < db/schema.sql
@@ -130,7 +158,8 @@ Then deploy `target/ROOT.war` to a local Tomcat 10 and open <http://localhost:80
 ## Run with Docker (compose)
 
 ```sh
-docker compose up -d --build
+cp .env.example .env
+docker compose up -d
 # schema.sql seeds no login account. On a fresh deploy, register one first
 # (choose your own password; it must satisfy the NIST 800-63B policy), then log
 # in. Both /register and /login validate CSRF. The token is server-rendered
@@ -161,6 +190,8 @@ curl -i -b "$JAR" -c "$JAR" -L \
 # which is fine here because every request uses the same origin.
 ```
 
+Both services in `docker-compose.yml` declare only `image:` with `pull_policy: always`, so `docker compose up -d` pulls the GHCR images directly and `--build` has no effect. To build locally, add `build:` to both services, or run `docker build -t ghcr.io/abitorae/group-work:latest .` and `docker build -f Dockerfile.db -t ghcr.io/abitorae/group-work-db:latest .` before `docker compose up -d`.
+
 Teardown:
 
 ```sh
@@ -172,10 +203,10 @@ docker compose down        # add -v to also drop the db-data volume
 ## Run with Podman (kube play)
 
 ```sh
-podman build -f Dockerfile    -t groupwork-app:latest .
-podman build -f Dockerfile.db -t groupwork-db:latest .
-podman kube play pod.yaml
+podman kube play pod.yaml   # pulls the GHCR images declared in pod.yaml
 ```
+
+`pod.yaml` references `ghcr.io/abitorae/group-work:latest` and `ghcr.io/abitorae/group-work-db:latest`, so no local build is needed. To use locally built images, first tag them with those exact names (`podman build -f Dockerfile -t ghcr.io/abitorae/group-work:latest .` and `podman build -f Dockerfile.db -t ghcr.io/abitorae/group-work-db:latest .`), then run `podman kube play pod.yaml`; otherwise the local tags are not referenced.
 
 Teardown:
 
@@ -193,6 +224,9 @@ A Pod has no `depends_on`; `podman kube play` supports only `livenessProbe` (`st
 | `DB_NAME`     | `groupwork`                                   | Informational | Exported by `entrypoint.sh`; read by neither the app nor the db image |
 | `DB_USER`     | `groupwork` (compose: from `.env`)            | Entrypoint / Db / JNDI | MariaDB application user and JNDI `username`; compose interpolates `${DB_USER:?}` / `${MARIADB_USER:?}` |
 | `DB_PASSWORD` | `groupwork_pw` (compose: from `.env`)         | Entrypoint / Db / JNDI | MariaDB application user password and JNDI `password`; compose interpolates `${DB_PASSWORD:?}` / `${MARIADB_PASSWORD:?}` and fails if `.env` is missing |
+| `MARIADB_USER` | `groupwork` (from `.env`)                    | Db (compose) | Used only by the compose db service; `${MARIADB_USER:?}` fails if unset |
+| `MARIADB_PASSWORD` | `groupwork_pw` (from `.env`)             | Db (compose) | Used only by the compose db service; `${MARIADB_PASSWORD:?}` fails if unset |
+| `MARIADB_ROOT_PASSWORD` | `root_pw` (from `.env`)              | Db (compose) | Used only by the compose db service; MariaDB root password; `${MARIADB_ROOT_PASSWORD:?}` fails if unset |
 | `DB_JNDI_RESOURCE` | `1` (compose / pod.yaml); unset = off    | Entrypoint   | When `1`, `entrypoint.sh` generates `$CATALINA_BASE/conf/Catalina/localhost/ROOT.xml`; standalone `docker run` / `podman run` need not set it (WAR `context.xml` applies) |
 | `CATALINA_BASE` | `/etc/tomcat10` (image ENV)                | Tomcat / Entrypoint | Where the generated ROOT.xml is written; compose / pod.yaml set it explicitly to match the Dockerfile |
 | `WAIT_FOR_DB` | `1` (compose / pod.yaml); unset = no wait     | Entrypoint   | Set to `1` to `nc`-wait for the DB port before starting Tomcat; standalone `docker run` / `podman run` must set it |
@@ -201,70 +235,64 @@ A Pod has no `depends_on`; `podman kube play` supports only `livenessProbe` (`st
 
 ## Testing
 
-The Maven test suite (`mvn test`) covers the auth code path:
+The Maven test suite (`mvn test`) contains **19 test classes** (17 unit + 2 integration):
 
-- **Unit tests** (no container, always run): `PasswordPolicyTest` exercises every
-  password rule (min length, NUL/whitespace rejection, breached-blocklist
-  case-insensitivity, and the BCrypt 72-byte pre-hash boundary); `UserDAOUnitTest`
-  uses Mockito to verify the DAO SQL and the lockout math against a mocked
-  connection.
-- **Integration tests** (Testcontainers, need Docker): `UserDAOIT` runs the DAO
-  against a real MariaDB pulled by Testcontainers — insert/find round-trip,
-  duplicate-key rejection, lockout after N failures, and reset. These are
-  **container-gated**: without a Docker daemon they are skipped (via a JUnit
-  assumption), never failed. CI has Docker and runs them; a local machine may not.
-- **Servlet-level auth-flow tests** are a documented TODO (`AuthFlowServletIT`,
-  disabled) — they need reflection-injected DAOs or an embedded servlet container.
+- **Unit tests** (no container, always run): `PasswordPolicyTest`, `CsrfTest`, `ClientIpTest`, `LoginServletTest`, `RegisterServletTest`, `ResetPasswordRequestServletTest`, `ResetPasswordServletTest`, `UserDAOUnitTest`, `LoanDAOUnitTest`, `HoldDAOUnitTest`, `EventDAOUnitTest`, `CatalogDAOPaginationTest`, `HomeServletEscapeTest`, `HomeServletLoanRenderTest`, `LoanServletTest`, `IsbnTest`, `RateLimitFilterTest`. Servlet-level flow tests cover `LoginServletTest`, `RegisterServletTest`, `ResetPassword*Test`, and `LoanServletTest`; there is **no** `AuthFlowServletIT` TODO.
+- **Integration tests** (Testcontainers, need Docker): `UserDAOIT` and `LoanDAOIT` run the DAOs against a real `mariadb:11` pulled by Testcontainers — insert/find round-trip, duplicate-key rejection, lockout after N failures, reset, and the checkout/return/renew cycle. Both are **container-gated**: without a Docker daemon they are skipped (via a JUnit assumption), never failed. CI has Docker and runs them; a local machine may not.
+- **Surefire config**: Surefire in `pom.xml` includes `**/*IT.java` (`pom.xml:142–147`).
 
 Run the suite with the portable toolchain:
 
 ```sh
-mvn -o clean test -DfailIfNoTests=false
+mvn clean test -DfailIfNoTests=false
 ```
 
-Container-based tests require Docker (Testcontainers pulls `mariadb:11`); the
-pure unit tests do not.
+(`-o` offline mode only works with a complete local `~/.m2` cache; CI builds online.)
+
+Container-based tests require Docker (Testcontainers pulls `mariadb:11`); the pure unit tests do not.
 
 ## CI
 
-`.github/workflows/build.yml` builds the app image and pushes it to GHCR on every push to `main` and on a nightly cron (`0 2 * * *`):
+`.github/workflows/build.yml` (named "Build, Test and Scan Docker Images") runs on every push to `main`, on pull requests, on manual `workflow_dispatch`, and on a nightly cron (`0 2 * * *`):
 
-```
-ghcr.io/abitorae/group-work:latest
-```
+- **Tests**: `mvn -B -ntp -DfailIfNoTests=false test`, printing and uploading `target/surefire-reports` (the `surefire-reports` artifact).
+- **Image builds**: builds the app image (`Dockerfile`) and the database image (`Dockerfile.db`).
+- **Security scan and SBOM**: Trivy gates the app image on fixable CRITICAL/HIGH findings, prints and uploads the report (`trivy-app-report`), and generates/uploads a CycloneDX SBOM (`group-work-app-sbom`).
+- **Publish**: on non-PR events, pushes to GHCR as `ghcr.io/<owner>/group-work` and `ghcr.io/<owner>/group-work-db`, tagged `:latest` and `:cache-<short-sha>` (this repo uses `ghcr.io/abitorae/...`).
 
 ## Feature roadmap
 
-> What the portal does today and its single biggest gap: the `loans` table is **read-only** in code — `LoanDAO` only queries, never inserts or updates — so the portal displays loans it can never create, return, or renew, and the UI copy already promises renewal.
+> Status as of 2026-12: items 1–10 are all implemented; the `loans` table is no longer read-only, and readers can check out, return, and renew books and place holds on unavailable titles.
 
-**MUST (the portal cannot circulate books yet)**
+**Completed (2026-12)**
 
-1. **Checkout flow.** A reader sees available copies but has no way to borrow; loan rows only come from the schema seed. New `CheckoutServlet`, `LoanDAO` insert with `due_date` and an active-loan guard, decrement `books.available_count`, home-page rows, i18n keys. Medium.
-2. **Return flow.** `returned_at` exists but nothing sets it, so availability never recovers. `LoanDAO` update plus a return servlet, increment `available_count`. Small-medium, depends on 1.
-3. **Renewal.** The UI already promises it but no code exists. `LoanDAO` due-date update with a not-overdue and once-only guard. Small, depends on 1.
-4. **Overdue handling.** `due_date` is displayed but never evaluated; an overdue loan shows no state and renewal is not blocked. Small, depends on 1.
-5. **Password reset via email.** `users.email` is never collected and there is no recovery path. Register email field, a reset servlet with a token, and an SMTP dependency. Medium, shares email infra with 11.
+| # | Feature | Delivered |
+|---|---------|-----------|
+| 1 | Checkout flow | `LoanDAO.checkout()` (`LoanDAO.java:98`), the `/loan` `checkout` action, decrementing `books.available_count`, home-page loan rows |
+| 2 | Return flow | `LoanDAO.returnBook()` (`:136`), the `/loan` `return` action, restoring `available_count` |
+| 3 | Renewal | `LoanDAO.renew()` (`:174`), the `loans.renewed` column (`db/schema.sql:147`), not-overdue + once-only guard |
+| 4 | Overdue handling | `LoanRecord.isOverdue()` (`LoanDAO.java:56`), overdue state on the home page, renewal blocked when overdue |
+| 5 | Email password reset | `ResetPasswordRequestServlet` (`/reset`), `ResetPasswordServlet` (`/reset/confirm`), `password_reset_tokens` table (`db/schema.sql:156`), `MailConfig`, email field on the registration page (`web/register.html:90`) |
+| 6 | Holds/reservations for out-of-stock titles | `HoldDAO.placeHold()` (`:65`) / `releaseHold()` (`:98`), `holds` table (`db/schema.sql:193`), `/loan` `hold` / `release_hold` actions |
+| 7 | Book detail page | `BookServlet` (`/book`), `web/book.html`, `CatalogDAO.findById()` (`:154`) / `findRelated()` (`:191`); only the `cover_url` column is still absent |
+| 8 | Search pagination and subject facets | `CatalogDAO.search(term, genre, author, availableOnly, page, perPage)` (`:93`), `DEFAULT_PER_PAGE=20`, `facets()` (`:149`), `CatalogDAOPaginationTest` |
+| 9 | ISBN exact lookup | `IsbnServlet` (`/isbn`), `CatalogDAO.findByIsbn()` (`:170`), `IsbnTest` |
+| 10 | Event RSVP with capacity | `EventServlet` (`/event`), `EventDAO.rsvp()` (`:92`) / `cancelRsvp()` (`:123`), `event_rsvps` table (`db/schema.sql:215`), `capacity` / `registered_count` columns (`:212–213`) |
 
-**SHOULD**
+**Still to implement**
 
-6. **Holds/reservations for out-of-stock titles.** New `holds` table and `HoldDAO`. Large, depends on 1.
-7. **Book detail page** with cover, ISBN, and holdings. New `BookServlet` plus book page, `CatalogDAO` lookup, `cover_url` column. Medium.
-8. **Search pagination and subject facets**; the current search is limited to 50 rows with no offset. Medium.
-9. **ISBN exact lookup**; the unique `isbn` column is seeded but never matched by search. Small.
-10. **Event RSVP with capacity.** New `event_registrations` table and `capacity` column. Medium.
-11. **Notification channel**, in-app first and email later. New `notifications` table and home-page badge. Medium to large, depends on 4, 6, 10.
-12. **Admin/staff console** to add books, create events, and process returns, plus a staff-action audit log. The currently unused `role` column is its natural consumer. Large, depends on 1 and 2.
-13. **Health/readiness endpoint** for the app, since `podman kube play` drops Kubernetes probes. Small.
-14. **Content-Security-Policy header**, blocked today only by inline scripts that should move to external files. Medium.
-15. **Session hardening**: explicit timeout, absolute cap, and Secure flag at the TLS terminator. Small.
-16. **Load test** for the class-time burst profile against the 25-connection pool. Small.
-
-**NICE TO HAVE**
-
-17. **TOTP two-factor auth** for staff, once the admin console exists. Medium, depends on 12.
-18. **Reading history** derived from returned loans. Small, depends on 2.
-19. **Profile page** that gives the dead `display_name` and `email` columns a consumer. Small-medium, depends on 5.
-20. **Metrics endpoint and structured log shipping** so ops can see pool exhaustion and burst latency. Medium, depends on 13.
+| # | Feature | Notes |
+|---|---------|-------|
+| 11 | Notification channel, in-app first and email later | New `notifications` table and home-page badge; depends on 4, 6, 10 |
+| 12 | Admin/staff console (add books, create events, process returns) plus a staff-action audit log | The currently unused `role` column is its natural consumer; depends on 1 and 2 |
+| 13 | Health/readiness endpoint | `podman kube play` drops Kubernetes probes |
+| 14 | Content-Security-Policy header | Still blocked by inline scripts that should move to external files |
+| 15 | Session hardening: explicit timeout, absolute cap, and Secure flag at the TLS terminator | |
+| 16 | Load test for the class-time burst profile against the `maxTotal=25` pool | |
+| 17 | TOTP two-factor auth for staff | Once the admin console exists; depends on 12 |
+| 18 | Reading history derived from returned loans | Depends on 2 |
+| 19 | Profile page | `display_name` is still unused; `email` is now used for password reset (item 5) |
+| 20 | Metrics endpoint and structured log shipping | So ops can see pool exhaustion and burst latency; depends on 13 |
 
 **Rejected (one line each):** a REST/JSON API layer (ADR 0002 rejects frameworks at this scale; no external consumer); an English i18n toggle (already complete in `web/assets/i18n.js`); a full-text search engine such as Elasticsearch (indexed LIKE plus pagination is sufficient at this scale); fines/fees (no billing channel in this repo); external cover-image APIs (a `cover_url` column populated via the admin console is simpler); the Secure cookie flag (intentionally off for the plain-HTTP dev toolchain, documented in `web/META-INF/context.xml`).
 
@@ -275,7 +303,7 @@ ghcr.io/abitorae/group-work:latest
 ## Notes / known gaps
 
 - Passwords are stored as **BCrypt** hashes (`cost=10`); plaintext rows left by older builds are transparently upgraded on the first successful login.
-- Database connections use a **JNDI DataSource pool** (Tomcat DBCP2, `maxTotal=10`) instead of a new `DriverManager` connection per request. Connection settings live in `web/META-INF/context.xml`; container deploys (compose / podman) auto-generate `$CATALINA_BASE/conf/Catalina/localhost/ROOT.xml` via `entrypoint.sh` when `DB_JNDI_RESOURCE=1`, while bare Tomcat deploys still create it manually.
-- `web/WEB-INF/web.xml` only declares error pages (servlets are registered via `@WebServlet`).
-- `home.html` is the reader home page, guarded by `AuthFilter` and server-rendered by `HomeServlet`: the username is read from the session (never a query parameter), and the page shows catalogue search (`?q=`), the reader's active loans, and upcoming events. An unauthenticated request is redirected to `/index.html?auth=required`.
+- Database connections use a **JNDI DataSource pool** (Tomcat DBCP2, `maxTotal=25`, `maxIdle=5`, `maxWaitMillis=5000`, with abandoned connections reclaimed on borrow) instead of a new `DriverManager` connection per request. Connection settings live in `web/META-INF/context.xml`; container deploys (compose / podman) auto-generate `$CATALINA_BASE/conf/Catalina/localhost/ROOT.xml` via `entrypoint.sh` when `DB_JNDI_RESOURCE=1`, while bare Tomcat deploys still create it manually.
+- `web/WEB-INF/web.xml` declares error-page mappings plus `SecurityHeadersFilter` / `RateLimitFilter` (filters declared in web.xml run before annotation-registered filters); the remaining Servlets/Filters register via `@WebServlet` / `@WebFilter`.
+- `home.html` is the reader home page, guarded by `AuthFilter` and server-rendered by `HomeServlet`: the username is read from the session (never a query parameter), and the page offers catalogue search (`?q=`), genre/author facets, available-only filtering, pagination (`page` / `per_page`, 20 per page by default), the reader's loans (checkout/return/renew), holds/release, upcoming events with RSVP/cancel, and book-detail links. An unauthenticated request is redirected to `/index.html?auth=required`.
 - `target/` must not be committed or served directly (see the warning above).
