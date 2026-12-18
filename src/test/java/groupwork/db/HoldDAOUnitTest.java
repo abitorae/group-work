@@ -2,6 +2,7 @@ package groupwork.db;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.mockito.ArgumentMatchers.contains;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -154,7 +155,7 @@ class HoldDAOUnitTest {
 
         // Everyone behind the removed position 2 shifts up by one.
         ArgumentCaptor<Integer> pos = ArgumentCaptor.forClass(Integer.class);
-        verify(compactStmt).setInt(2, pos.capture());
+        verify(compactStmt).setInt(eq(2), pos.capture());
         assertEquals(2, pos.getValue());
         verify(conn).commit();
     }
