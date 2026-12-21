@@ -1,0 +1,102 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-type="software" data-radius="soft" data-buttons="solid" data-motion>
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+    <title data-i18n="profile_title">个人资料 · 校园图书馆</title>
+    <meta name="description" content="校园图书馆个人资料：更新显示名称与邮箱。">
+    <meta name="site-kind" content="software">
+    <meta name="page-type" content="software">
+    <meta name="theme-color" content="#f3ede0">
+    <link rel="icon" type="image/x-icon" href="/favicon.ico">
+    <link rel="stylesheet" href="/assets/system.css">
+    <link rel="stylesheet" href="/assets/motion.css">
+    <link rel="stylesheet" href="/css/main.css">
+    <script src="/assets/enter.js"></script>
+</head>
+<body>
+<header class="nav">
+    <div class="wrap nav__bar">
+        <a class="skip-link" href="#main" data-i18n="skip">跳到主要内容</a>
+        <a class="nav__logo" href="/index.html">
+            <svg class="brand-mark" viewBox="0 0 32 32" fill="currentColor" aria-hidden="true" focusable="false">
+                <path d="M14.6 7.4C12.2 5.5 8.3 4.6 4 4.9v18.9c4.2-.3 8.1.5 10.6 2.3V7.4Z"></path>
+                <path d="M17.4 7.4C19.8 5.5 23.7 4.6 28 4.9v18.9c-4.2-.3-8.1.5-10.6 2.3V7.4Z"></path>
+                <rect x="3" y="27" width="26" height="1.6" rx=".8"></rect>
+            </svg><span data-i18n="brand">校园图书馆</span>
+        </a>
+        <div class="nav__actions">
+            <a class="nav-label" href="/home.html" data-i18n="book_home">读者主页</a>
+            <a class="nav-label" href="/history" data-i18n="nav_history">阅读历史</a>
+            <a class="nav-label" href="/notifications" data-i18n="nav_notifications">通知</a>
+            <!--STAFF_CONSOLE_LINK-->
+            <div class="lang-toggle" role="group" aria-label="语言 / Language" data-i18n-attr="aria-label:lang_group">
+                <button type="button" class="lang-toggle__btn" data-lang-toggle="zh" aria-pressed="true" aria-current="true" lang="zh-CN">中文</button>
+                <button type="button" class="lang-toggle__btn" data-lang-toggle="en" aria-pressed="false" lang="en">EN</button>
+            </div>
+        </div>
+    </div>
+</header>
+
+<main id="main">
+    <section class="hero hero--auth" aria-labelledby="profile-heading">
+        <div class="wrap">
+            <div class="hero-text workspace">
+                <header class="workspace__head">
+                    <div>
+                        <p class="hero-kicker" data-i18n="profile_kicker">校园图书馆 · 个人资料</p>
+                        <h1 id="profile-heading" class="hero-title workspace__welcome" data-i18n="profile_title">个人资料</h1>
+                        <p class="hero-lead" data-i18n="profile_lead">管理您的显示名称与联系邮箱。显示名称会用于主页问候语。</p>
+                    </div>
+                    <a class="btn btn--secondary" href="/home.html" data-i18n="book_home">读者主页</a>
+                </header>
+
+                <!--PROFILE_NOTICE-->
+
+                <div class="profile-grid">
+                    <form class="auth-card profile-card" method="post" action="/profile">
+                        <p class="card-kicker" data-i18n="profile_card_kicker">账户设置</p>
+                        <h2 class="auth-title" data-i18n="profile_save_title">更新资料</h2>
+                        <input type="hidden" name="csrf" value="<!--CSRF-->">
+                        <div class="auth-field">
+                            <label for="profile-display-name" data-i18n="profile_display_name">显示名称</label>
+                            <input id="profile-display-name" name="display_name" type="text"
+                                   maxlength="128" autocomplete="nickname"
+                                   value="<!--PROFILE_DISPLAY_NAME-->"
+                                   placeholder="不超过 128 个字符"
+                                   data-i18n-attr="placeholder:profile_display_name_placeholder">
+                        </div>
+                        <div class="auth-field">
+                            <label for="profile-email" data-i18n="profile_email">邮箱</label>
+                            <input id="profile-email" name="email" type="email"
+                                   maxlength="255" autocomplete="email"
+                                   value="<!--PROFILE_EMAIL-->"
+                                   placeholder="reader@example.com"
+                                   data-i18n-attr="placeholder:profile_email_placeholder">
+                        </div>
+                        <button class="btn btn--primary" type="submit" data-i18n="profile_save">保存</button>
+                    </form>
+
+                    <aside class="home-section profile-summary" aria-labelledby="profile-summary-title">
+                        <header class="home-section__head">
+                            <h2 id="profile-summary-title" class="home-section__title" data-i18n="profile_summary_title">账户信息</h2>
+                        </header>
+                        <dl class="book-detail__meta">
+                            <dt data-i18n="profile_username">用户名</dt><dd><!--PROFILE_USERNAME--></dd>
+                            <dt data-i18n="profile_role">角色</dt><dd><!--PROFILE_ROLE--></dd>
+                            <dt data-i18n="profile_created">注册时间</dt><dd><!--PROFILE_CREATED--></dd>
+                            <dt data-i18n="profile_last_login">上次登录</dt><dd><!--PROFILE_LAST_LOGIN--></dd>
+                        </dl>
+                        <p class="home-section__desc" data-i18n="profile_privacy">个人资料仅您本人可见，读者编号始终取自登录会话。</p>
+                        <a class="btn btn--secondary" href="/history" data-i18n="nav_history">阅读历史</a>
+                    </aside>
+                </div>
+            </div>
+        </div>
+    </section>
+</main>
+
+<script type="module" src="/assets/motion.js"></script>
+<script src="/assets/i18n.js"></script>
+</body>
+</html>

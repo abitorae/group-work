@@ -36,7 +36,7 @@ import org.mockito.junit.jupiter.MockitoExtension;
 class UserDAOUnitTest {
 
     private static final String SQL_FIND =
-            "SELECT id, password, failed_attempts, locked_until "
+            "SELECT id, password, failed_attempts, locked_until, role "
                     + "FROM users WHERE username = ?";
     private static final String SQL_INSERT =
             "INSERT INTO users (username, password, email) VALUES (?, ?, ?)";
@@ -201,5 +201,86 @@ class UserDAOUnitTest {
         assertTrue(locked.isLocked(now));
         assertFalse(expired.isLocked(now));
         assertFalse(never.isLocked(now));
+    }
+
+    /* ---- profile (roadmap item 19) ------------------------------------ */
+
+    @Test
+    void findProfileMapsEveryColumn() throws SQLException {
+        when(connection.prepareStatement(anyString())).thenReturn(statement);
+        when(statement.executeQuery()).thenReturn(resultSet);
+        when(resultSet.next()).thenReturn(true);
+        when(resultSet.getString("username")).thenReturn("alice");
+        when(resultSet.getString("display_name")).thenReturn("Alice");
+        when(resultSet.getString("email")).thenReturn("alice@example.com");
+        when(resultSet.getString("role")).thenReturn("reader");
+        when(resultSet.getTimestamp("created_at")).thenReturn(
+                Timestamp.valueOf("2026-01-02 03:04:05"));
+        when(resultSet.getTimestamp("last_login_at")).thenReturn(null);
+
+        UserDAO.Profile profile = userDAO.findProfile(42L).orElseThrow();
+
+        ArgumentCaptor<String> sql = ArgumentCaptor.forClass(String.class);
+        verify(connection).prepareStatement(sql.capture());
+        assertTrue(sql.getValue().startsWith("SELECT username, display_name, email, role"));
+        verify(statement).setLong(1, 42L);
+        org.junit.jupiter.api.Assertions.assertEquals("alice", profile.username());
+        org.junit.jupiter.api.Assertions.assertEquals("Alice", profile.displayName());
+        org.junit.jupiter.api.Assertions.assertEquals("alice@example.com", profile.email());
+        org.junit.jupiter.api.Assertions.assertEquals("reader", profile.role());
+        org.junit.jupiter.api.Assertions.assertEquals(
+                java.time.LocalDateTime.parse("2026-01-02T03:04:05"), profile.createdAt());
+        assertNull(profile.lastLoginAt());
+    }
+
+    @Test
+    void findProfileReturnsEmptyForAnUnknownId() throws SQLException {
+        when(connection.prepareStatement(anyString())).thenReturn(statement);
+        when(statement.executeQuery()).thenReturn(resultSet);
+        when(resultSet.next()).thenReturn(false);
+
+        assertTrue(userDAO.findProfile(999L).isEmpty());
+    }
+
+    @Test
+    void updateDisplayNameTrimsTheValue() throws SQLException {
+        when(connection.prepareStatement(anyString())).thenReturn(statement);
+
+        userDAO.updateDisplayName(42L, "  Alice  ");
+
+        ArgumentCaptor<String> sql = ArgumentCaptor.forClass(String.class);
+        verify(connection).prepareStatement(sql.capture());
+        org.junit.jupiter.api.Assertions.assertEquals(
+                "UPDATE users SET display_name = ? WHERE id = ?", sql.getValue());
+        verify(statement).setString(1, "Alice");
+        verify(statement).setLong(2, 42L);
+        verify(statement).executeUpdate();
+    }
+
+    @Test
+    void updateDisplayNameStoresNullForBlank() throws SQLException {
+        when(connection.prepareStatement(anyString())).thenReturn(statement);
+
+        userDAO.updateDisplayName(42L, "   ");
+
+        verify(statement).setString(1, null);
+        verify(statement).setLong(2, 42L);
+    }
+
+    @Test
+    void updateEmailTrimsAndClearsBlank() throws SQLException {
+        when(connection.prepareStatement(anyString())).thenReturn(statement);
+
+        userDAO.updateEmail(42L, "  alice@example.com  ");
+        userDAO.updateEmail(42L, "");
+
+        ArgumentCaptor<String> sql = ArgumentCaptor.forClass(String.class);
+        verify(connection, org.mockito.Mockito.times(2)).prepareStatement(sql.capture());
+        org.junit.jupiter.api.Assertions.assertEquals(
+                "UPDATE users SET email = ? WHERE id = ?", sql.getAllValues().get(0));
+        verify(statement).setString(1, "alice@example.com");
+        verify(statement).setString(1, null);
+        verify(statement, org.mockito.Mockito.times(2)).setLong(2, 42L);
+        verify(statement, org.mockito.Mockito.times(2)).executeUpdate();
     }
 }

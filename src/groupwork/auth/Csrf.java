@@ -20,9 +20,9 @@ import java.util.Base64;
  */
 public final class Csrf {
     /** Session attribute holding the current token. */
-    static final String ATTR = "csrf";
+    public static final String ATTR = "csrf";
     /** Hidden form field that carries the token back. */
-    static final String PARAM = "csrf";
+    public static final String PARAM = "csrf";
     /** 256 bits of entropy, rendered URL-safe so it drops into an HTML value. */
     private static final int TOKEN_BYTES = 32;
     private static final SecureRandom RANDOM = new SecureRandom();

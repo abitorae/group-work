@@ -58,6 +58,20 @@ public final class Dao {
         return dataSource().getConnection();
     }
 
+    /**
+     * Returns the container-managed pooled {@link DataSource} itself.
+     *
+     * <p>Only diagnostics use this: {@link groupwork.metrics.MetricsServlet}
+     * reflects Tomcat DBCP2's {@code getNumActive()/getNumIdle()/...} on it to
+     * expose pool gauges. Application code keeps using
+     * {@link #getConnection()} so the pool stays an implementation detail.
+     * The lookup is the same lazy, cached one, so this never creates a second
+     * pool.</p>
+     */
+    public DataSource pooledDataSource() {
+        return dataSource();
+    }
+
     private static DataSource dataSource() {
         DataSource ds = dataSource;
         if (ds == null) {

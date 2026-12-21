@@ -123,3 +123,141 @@ podman kube play pod.yaml
 | 启动顺序    | `depends_on: db` + `condition: healthy`  | 不声明探针；`app` 容器设 `WAIT_FOR_DB=1`，镜像含 `netcat-openbsd`，`entrypoint.sh` 用 `nc` 等待 DB 端口 |
 | DB 宿主端口 | `3307:3306`（本机工具可连 `localhost:3307`） | 不映射（仅 Pod 内 3306）                     |
 | 数据卷      | 命名卷 `db-data`（compose 管理，rootless 安全） | PVC `groupwork-db-data`（`podman kube play` 落成 Podman 命名卷，rootless 免 sudo 开箱即用；持久；生产可改 `hostPath` 或真实 PV/PVC） |
+
+## 监控（`/metrics`、`/healthz`、`/readyz`）
+
+应用内没有引入任何指标库：`MetricsFilter`（`@WebFilter("/*")`）用 `LongAdder`
+统计请求，`MetricsServlet`（`/metrics`）手写 Prometheus 文本格式
+（`text/plain; version=0.0.4`）。
+
+| 端点 | 用途 | 说明 |
+|------|------|------|
+| `GET /healthz` | 存活探针 | 不访问数据库；`pod.yaml` 已用它作 `livenessProbe`。 |
+| `GET /readyz` | 就绪探针 | 执行 `SELECT 1`；`podman kube play` 会丢弃 readiness 探针，真实 k8s 使用。 |
+| `GET /metrics` | Prometheus 抓取 | 请求计数/延迟直方图、DBCP2 连接池（active/idle/waiters/max）、JVM heap/线程、`app_uptime_seconds`。 |
+
+```sh
+# 从宿主机抓取（app 镜像没有 curl；/metrics 走 hostPort 8080）
+curl -s http://localhost:8080/metrics | grep -E 'db_pool_(active|idle|waiters|max)'
+
+# 连接池耗尽时的典型现象：active=25、waiters>0，随后出现耗时约 5000ms 的 5xx
+watch -n 2 'curl -s http://localhost:8080/metrics | grep -E "db_pool_(active|waiters)|http_requests_total"'
+```
+
+- **路由标签有界**：`route` 来自 `servletPath` 的允许列表（`/assets/*` 合并、未知路径归入 `/other`），从不使用完整 URI 或查询串；`status` 只保留 `1xx`…`5xx`。
+- **抓取噪声已排除**：`/metrics`、`/healthz`、`/readyz` 不计入请求计数器与延迟直方图。
+- **连接池指标为尽力而为**：Tomcat DBCP2 位于 Tomcat `lib/` 而非 WAR classpath，因此通过反射调用 `getNumActive()/getNumIdle()/getNumWaiters()/getMaxTotal()`；JNDI 缺失或非 DBCP 池时输出 `NaN`，不会让整个抓取失败。
+- **访问控制**：默认不鉴权（与探针一致）。生产环境必须在反向代理限制 `/metrics` 仅允许 Prometheus 抓取器访问，或给应用设置 `METRICS_TOKEN`，此时请求需带 `Authorization: Bearer <token>`（常量时间比较），否则 401。不要把 `/metrics` 暴露到公网监听器。
+
+Prometheus 抓取示例（经反向代理鉴权时加 `authorization` 或 `metrics_path` 头部配置）：
+
+```yaml
+scrape_configs:
+  - job_name: groupwork
+    metrics_path: /metrics
+    static_configs:
+      - targets: ["groupwork.example.edu:8080"]
+    # METRICS_TOKEN 启用时：
+    # authorization:
+    #   type: Bearer
+    #   credentials_file: /etc/prometheus/groupwork-token
+```
+
+压测脚本 `loadtest/k6.js` 会在运行期间读取这些指标定位连接池饱和点；运行方式见
+`loadtest/README.md`（compose overlay 或宿主机本地 k6）。
+
+## 日志投递（structured log shipping）
+
+**契约**：应用只向 **stdout 写单行 JSON**（`logback.xml` +
+`LogstashEncoder`）。容器运行时负责捕获（docker/podman 的 `json-file`/
+`journald`、k8s 的容器日志），宿主机采集器（Vector / Fluent Bit / Promtail /
+CloudWatch agent）负责转发到 Loki / Elasticsearch / CloudWatch Logs 等。
+**WAR 内没有任何网络 appender、没有投递 SDK、不会因远端不可达而阻塞请求。**
+
+```sh
+# pod 内 app 容器名由 pod.yaml 生成：groupwork-app
+podman logs -f groupwork-app
+podman logs --since 10m groupwork-app | grep '"event":"csrf_failure"'
+
+# compose
+docker compose logs -f app
+```
+
+日志行示例（认证事件带结构化字段；**从不记录密码、TOTP secret 或 CSRF token**）：
+
+```json
+{"@timestamp":"2026-12-20T14:00:00.000Z","level":"INFO","logger_name":"groupwork.auth.LoginServlet","message":"login_success","event":"login_success","username":"alice","client_ip":"203.0.113.7","result":"ok"}
+```
+
+### 默认（stdout）采集命令
+
+采集器若支持读取命令输出或 journald，可直接接容器日志：
+
+```sh
+# journald 日志驱动（podman / docker 均可配置；之后用 journalctl 查看）
+journalctl -f
+
+# 默认 json-file 驱动：直接跟随容器日志
+podman logs -f groupwork-app
+
+# Vector：stdin source（把 podman logs 接到 stdin）
+podman logs -f groupwork-app | vector --config /etc/vector/groupwork.toml
+```
+
+`/etc/vector/groupwork.toml` 最小示例：
+
+```toml
+[sources.groupwork]
+type = "stdin"
+
+[sinks.loki]
+type = "loki"
+inputs = ["groupwork"]
+endpoint = "http://loki:3100"
+encoding.codec = "json"
+```
+
+### 可选：本地滚动 JSON 文件
+
+若采集器更适合 tail 文件（Fluent Bit / Promtail / CloudWatch agent），启用 WAR
+内随附的 `logback-file.xml`：它在 stdout 之外追加
+`${LOG_DIR:-/var/log/groupwork}/app.json`，`SizeAndTimeBasedRollingPolicy`
+按 **10 MB × 5** 滚动（gzip，总上限 50 MB）。默认不启用，仍为 stdout-only。
+
+启用方式是把 logback 指向该配置（logback 的系统属性，不新增依赖），并把
+`/var/log/groupwork` 挂载为 `tomcat` 用户可写：
+
+```sh
+podman run -d --name groupwork-app \
+  -e JAVA_OPTS="-Dlogback.configurationFile=/etc/tomcat10/webapps/ROOT/WEB-INF/classes/logback-file.xml -DLOG_DIR=/var/log/groupwork" \
+  -v groupwork-logs:/var/log/groupwork \
+  ghcr.io/abitorae/group-work:latest
+```
+
+Fluent Bit tail 示例：
+
+```ini
+[INPUT]
+    Name              tail
+    Path              /var/log/groupwork/app.json
+    Tag               groupwork
+    Parser            json
+    Refresh_Interval  5
+
+[OUTPUT]
+    Name   loki
+    Match  groupwork
+    Host   loki
+    Port   3100
+    Labels job=groupwork
+```
+
+说明：
+
+- stdout 的轮转由容器日志驱动负责（例如 compose 的
+  `logging: { driver: json-file, options: { max-size: "10m", max-file: "5" } }`）；
+  可选文件 appender 自带 10 MB × 5 轮转。
+- 文件目录权限：app 以非 root 的 `tomcat` 用户运行，绑定挂载宿主目录时需
+  `chown` 给该用户（SELinux 主机加 `:Z` 或重打标签）。
+- 不要把密码、token、TOTP secret 写进日志；现有 servlet 只通过 `kv()` 输出
+  `event/username/client_ip/result` 等非敏感字段。

@@ -20,6 +20,9 @@ paper + library-green theme, serif display type, and a catalogue-card brand mark
 - Book detail page (`/book`): holdings, availability, related titles, and borrow/hold entry points
 - ISBN exact lookup (`/isbn`) redirecting to the book detail page
 - Event RSVP (`/event`) with capacity, sign-up, and cancellation
+- Reading history (`/history`): returned loans, most recently returned first, paginated
+- Profile page (`/profile`): self-service display name and email; the reader id comes only from the session and the page is self-only
+- In-app notifications (`/notifications`): overdue reminders, hold-ready notices and RSVP confirmations, with an unread badge in the home nav
 - Email password reset (`/reset` and `/reset/confirm`, single-use 30-minute token)
 - Bilingual zh/en toggle (`web/assets/i18n.js`), per-IP rate limiting (`RateLimitFilter`), and security response headers (`SecurityHeadersFilter`)
 - Logout (`/logout`)
@@ -46,17 +49,21 @@ web/
 ├── reset_confirm.html            # set a new password (token from the reset link)
 ├── home.html                     # reader home page (server-rendered by HomeServlet)
 ├── book.html                     # book detail page (server-rendered by BookServlet)
+├── history.html                  # reading history (server-rendered by HistoryServlet)
+├── profile.html                  # profile page (server-rendered by ProfileServlet)
+├── notifications.html            # notifications page (server-rendered by NotificationsServlet)
 ├── error.html                    # shared error page (404 / 500 / uncaught exceptions)
 ├── favicon.ico                   # site icon
 ├── css/main.css                  # page styles (warm paper + library green)
 ├── assets/system.css             # design-system base styles
 ├── assets/motion.css / motion.js # entrance + micro-motion
+├── assets/enter.js + *.{login,register,reset,reset_confirm}.js # no inline scripts (CSP-safe)
 ├── assets/i18n.js                # zh/en string toggle (localStorage + langchange event)
 ├── META-INF/context.xml          # Tomcat context: SameSite cookie + JNDI DataSource
-└── WEB-INF/web.xml               # error-page mappings + SecurityHeadersFilter / RateLimitFilter declarations
+└── WEB-INF/web.xml               # error-page mappings + session-config + SecurityHeadersFilter / RateLimitFilter declarations
 ```
 
-`index.html`, `register.html`, `reset.html`, and `reset_confirm.html` are server-rendered with a CSRF token by `CsrfTokenPageServlet`; `home.html` and `book.html` are rendered by `HomeServlet` and `BookServlet`; the remaining static assets are served directly by the container.
+`index.html`, `register.html`, `reset.html`, and `reset_confirm.html` are server-rendered with a CSRF token by `CsrfTokenPageServlet`; `home.html`, `book.html`, `history.html`, `profile.html`, and `notifications.html` are rendered by their servlets; the remaining static assets are served directly by the container.
 
 **Theme**: warm paper background (`#f3ede0`), library-green primary, serif display type, catalogue
 cards and book-spine ornament; the brand mark is an open book ("校园图书馆 / Campus Library").
@@ -66,13 +73,14 @@ cards and book-spine ornament; the brand mark is an open book ("校园图书馆 
 ```
 group-work/
 ├── src/groupwork/auth/     # LoginServlet, RegisterServlet, LogoutServlet, ResetPasswordRequestServlet, ResetPasswordServlet, Csrf, CsrfTokenPageServlet, AuthFilter, ClientIp, PasswordPolicy, MailConfig, ResetToken
-├── src/groupwork/db/       # Dao, UserDAO, CatalogDAO, LoanDAO, HoldDAO, EventDAO
-├── src/groupwork/home/     # HomeServlet, BookServlet, IsbnServlet, LoanServlet, EventServlet, Isbn
-├── src/groupwork/security/ # SecurityHeadersFilter, RateLimitFilter
-├── src/test/java/          # 19 test classes (unit + Testcontainers integration)
+├── src/groupwork/db/       # Dao, UserDAO, CatalogDAO, LoanDAO, HoldDAO, EventDAO, NotificationDAO
+├── src/groupwork/home/     # HomeServlet, BookServlet, IsbnServlet, LoanServlet, EventServlet, HistoryServlet, ProfileServlet, NotificationsServlet, Isbn
+├── src/groupwork/health/   # HealthServlet (/healthz, /readyz)
+├── src/groupwork/security/ # SecurityHeadersFilter (incl. CSP), SessionAgeFilter, RateLimitFilter
+├── src/test/java/          # 26 test classes (unit + Testcontainers integration)
 ├── src/main/resources/     # logback.xml + breached-passwords.txt
-├── web/                    # 7 pages + css/ + assets/ + favicon.ico + META-INF/context.xml + WEB-INF/web.xml
-├── db/schema.sql           # Idempotent schema (users / books / loans / events / holds / event_rsvps / password_reset_tokens; no login account seeded; create the first via /register)
+├── web/                    # 10 pages + css/ + assets/ + favicon.ico + META-INF/context.xml + WEB-INF/web.xml
+├── db/schema.sql           # Idempotent schema (users / books / loans / events / holds / event_rsvps / password_reset_tokens / notifications; no login account seeded; create the first via /register)
 ├── db/schema.cnf           # DB client init config (UTF-8)
 ├── docs/adr/               # Architecture decision records 0001–0004
 ├── docs/api.md             # HTTP endpoint reference
@@ -235,9 +243,9 @@ A Pod has no `depends_on`; `podman kube play` supports only `livenessProbe` (`st
 
 ## Testing
 
-The Maven test suite (`mvn test`) contains **19 test classes** (17 unit + 2 integration):
+The Maven test suite (`mvn test`) contains **26 test classes** (24 unit + 2 integration):
 
-- **Unit tests** (no container, always run): `PasswordPolicyTest`, `CsrfTest`, `ClientIpTest`, `LoginServletTest`, `RegisterServletTest`, `ResetPasswordRequestServletTest`, `ResetPasswordServletTest`, `UserDAOUnitTest`, `LoanDAOUnitTest`, `HoldDAOUnitTest`, `EventDAOUnitTest`, `CatalogDAOPaginationTest`, `HomeServletEscapeTest`, `HomeServletLoanRenderTest`, `LoanServletTest`, `IsbnTest`, `RateLimitFilterTest`. Servlet-level flow tests cover `LoginServletTest`, `RegisterServletTest`, `ResetPassword*Test`, and `LoanServletTest`; there is **no** `AuthFlowServletIT` TODO.
+- **Unit tests** (no container, always run): `PasswordPolicyTest`, `CsrfTest`, `ClientIpTest`, `LoginServletTest`, `RegisterServletTest`, `ResetPasswordRequestServletTest`, `ResetPasswordServletTest`, `UserDAOUnitTest`, `LoanDAOUnitTest`, `HoldDAOUnitTest`, `EventDAOUnitTest`, `CatalogDAOPaginationTest`, `HomeServletEscapeTest`, `HomeServletLoanRenderTest`, `LoanServletTest`, `IsbnTest`, `RateLimitFilterTest`, `HealthServletTest`, `SecurityHeadersFilterTest`, `SessionAgeFilterTest`, `NotificationDAOTest`, `HistoryServletTest`, `ProfileServletTest`, `HomeServletBadgeTest`. Servlet-level flow tests cover `LoginServletTest`, `RegisterServletTest`, `ResetPassword*Test`, and `LoanServletTest`; there is **no** `AuthFlowServletIT` TODO.
 - **Integration tests** (Testcontainers, need Docker): `UserDAOIT` and `LoanDAOIT` run the DAOs against a real `mariadb:11` pulled by Testcontainers — insert/find round-trip, duplicate-key rejection, lockout after N failures, reset, and the checkout/return/renew cycle. Both are **container-gated**: without a Docker daemon they are skipped (via a JUnit assumption), never failed. CI has Docker and runs them; a local machine may not.
 - **Surefire config**: Surefire in `pom.xml` includes `**/*IT.java` (`pom.xml:142–147`).
 
@@ -262,7 +270,7 @@ Container-based tests require Docker (Testcontainers pulls `mariadb:11`); the pu
 
 ## Feature roadmap
 
-> Status as of 2026-12: items 1–10 are all implemented; the `loans` table is no longer read-only, and readers can check out, return, and renew books and place holds on unavailable titles.
+> Status as of 2026-12: items 1–20 are all implemented; the `loans` table is no longer read-only, and readers can check out, return, and renew books, place holds on unavailable titles, and view their reading history, profile, and in-app notifications.
 
 **Completed (2026-12)**
 
@@ -278,25 +286,24 @@ Container-based tests require Docker (Testcontainers pulls `mariadb:11`); the pu
 | 8 | Search pagination and subject facets | `CatalogDAO.search(term, genre, author, availableOnly, page, perPage)` (`:93`), `DEFAULT_PER_PAGE=20`, `facets()` (`:149`), `CatalogDAOPaginationTest` |
 | 9 | ISBN exact lookup | `IsbnServlet` (`/isbn`), `CatalogDAO.findByIsbn()` (`:170`), `IsbnTest` |
 | 10 | Event RSVP with capacity | `EventServlet` (`/event`), `EventDAO.rsvp()` (`:92`) / `cancelRsvp()` (`:123`), `event_rsvps` table (`db/schema.sql:215`), `capacity` / `registered_count` columns (`:212–213`) |
+| 11 | In-app notifications | `notifications` table at the end of `db/schema.sql` (with a dedupe unique key), `NotificationDAO`, `/notifications` + `web/notifications.html`, home badge `<!--NOTIFICATION_BADGE-->`, overdue/hold-ready/RSVP producers (`HomeServlet`, `LoanDAO.returnBook`, `EventDAO.rsvp`), `NotificationDAOTest` |
+| 12 | Admin/staff console plus a staff-action audit log | `AdminServlet` (`/admin`, sections books/events/loans/audit), `StaffFilter` (role gate on `/admin` and `/admin/*`, 403 → `/error.html`), `web/admin.html`, `CatalogDAO.insertBook()`, `EventDAO.createEvent()`, `LoanDAO.returnByLoanId()`/`findActive()`, the `audit_log` table at the end of `db/schema.sql`, `AuditDAO`, `AdminServletTest`/`StaffFilterTest`/`AuditDAOUnitTest` |
+| 17 | TOTP two-factor auth for staff | `Totp` (RFC 6238, HMAC-SHA1/6 digits/30 s, inline Base32), the pending-2FA branch in `LoginServlet`, `TotpVerifyServlet` (`/login/totp`, ±1 step window plus `totp_last_used_step` replay guard), `TotpEnrollServlet` (`/admin/totp`), `web/totp.html`/`web/admin_totp.html`, the `users.totp_*` columns, `TotpTest`/`TotpVerifyServletTest` |
+| 13 | Health/readiness endpoint | `HealthServlet` (`/healthz`, `/readyz`, `HealthServlet.java:46`), `livenessProbe` in `pod.yaml:121`, app healthcheck in `docker-compose.yml:68`, `HealthServletTest` |
+| 14 | Content-Security-Policy header | Strict CSP from `SecurityHeadersFilter` (`SecurityHeadersFilter.java:44`), inline scripts moved to `web/assets/{enter,login,register,reset,reset_confirm}.js`, `SecurityHeadersFilterTest` |
+| 15 | Session hardening | `<session-config>` in `web/WEB-INF/web.xml:46` (30 min, COOKIE, HttpOnly), `SessionAgeFilter` (8-hour absolute cap, `SESSION_MAX_AGE_MINUTES`), `login_at` (`LoginServlet.java:94`), `msg_auth_expired`, `SessionAgeFilterTest` |
+| 18 | Reading history | `LoanDAO.findReturnedByUserId()` (`returned_at DESC` + `COUNT(*)` pagination), `HistoryServlet` (`/history`), `web/history.html`, `HistoryServletTest` |
+| 19 | Profile page | `UserDAO.findProfile()` / `updateDisplayName()` / `updateEmail()`, `ProfileServlet` (`/profile`), `web/profile.html`, greeting prefers `display_name` with a username fallback, `ProfileServletTest` |
+| 20 | Metrics endpoint and structured log shipping | `MetricsFilter` (`@WebFilter("/*")`: servletPath route buckets + status classes + a 10–5000 ms histogram, excluding `/metrics`, `/healthz`, `/readyz`), `MetricsServlet` (`/metrics`, Prometheus text 0.0.4, reflective DBCP2 `getNumActive/getNumIdle/getNumWaiters/getMaxTotal`, `NaN` for a non-DBCP pool, optional `METRICS_TOKEN`), `Dao.pooledDataSource()`, `logback-file.xml` (optional 10 MB × 5 file appender, stdout-only by default), `MetricsFilterTest`/`MetricsServletTest`, `docs/api.md` and the `podman.md` log-shipping/monitoring sections |
+| 16 | Load test for the class-time burst against the `maxTotal=25` pool | `loadtest/k6.js` (0→100→500 VUs, 5-minute hold; login then randomized catalogue reads with 3% checkout / 2% RSVP, CSRF parsed from the page), `docker-compose.loadtest.yml` (grafana/k6 overlay), `loadtest/README.md` runbook + `RESULTS_TEMPLATE.md`; thresholds p95 < 500 ms, error rate < 1%, no hanging 5xx; the `HomeServlet` 90 s events cache is noted in the report |
 
 **Still to implement**
 
-| # | Feature | Notes |
-|---|---------|-------|
-| 11 | Notification channel, in-app first and email later | New `notifications` table and home-page badge; depends on 4, 6, 10 |
-| 12 | Admin/staff console (add books, create events, process returns) plus a staff-action audit log | The currently unused `role` column is its natural consumer; depends on 1 and 2 |
-| 13 | Health/readiness endpoint | `podman kube play` drops Kubernetes probes |
-| 14 | Content-Security-Policy header | Still blocked by inline scripts that should move to external files |
-| 15 | Session hardening: explicit timeout, absolute cap, and Secure flag at the TLS terminator | |
-| 16 | Load test for the class-time burst profile against the `maxTotal=25` pool | |
-| 17 | TOTP two-factor auth for staff | Once the admin console exists; depends on 12 |
-| 18 | Reading history derived from returned loans | Depends on 2 |
-| 19 | Profile page | `display_name` is still unused; `email` is now used for password reset (item 5) |
-| 20 | Metrics endpoint and structured log shipping | So ops can see pool exhaustion and burst latency; depends on 13 |
+None. The remaining items (16, 20) landed in this wave.
 
 **Rejected (one line each):** a REST/JSON API layer (ADR 0002 rejects frameworks at this scale; no external consumer); an English i18n toggle (already complete in `web/assets/i18n.js`); a full-text search engine such as Elasticsearch (indexed LIKE plus pagination is sufficient at this scale); fines/fees (no billing channel in this repo); external cover-image APIs (a `cover_url` column populated via the admin console is simpler); the Secure cookie flag (intentionally off for the plain-HTTP dev toolchain, documented in `web/META-INF/context.xml`).
 
-**Contradiction note:** an earlier audit claimed the unused `role` column was removed, but `db/schema.sql` still declares it; item 12 is its natural consumer, or it should be dropped in a migration. Verified against the current `db/schema.sql`: the `role` column is still present.
+**Contradiction note (resolved):** an earlier audit claimed the unused `role` column was removed, but `db/schema.sql` still declared it; item 12 now uses it as the console role gate (`reader`/`staff`/`admin`) and the migration block backfills `email`/`display_name`/`last_login_at`.
 
 **References:** circulation and OPAC behavior follow the Koha circulation and OPAC manual; authentication and session hardening follow the OWASP authentication and session-management cheat sheets.
 
@@ -304,6 +311,8 @@ Container-based tests require Docker (Testcontainers pulls `mariadb:11`); the pu
 
 - Passwords are stored as **BCrypt** hashes (`cost=10`); plaintext rows left by older builds are transparently upgraded on the first successful login.
 - Database connections use a **JNDI DataSource pool** (Tomcat DBCP2, `maxTotal=25`, `maxIdle=5`, `maxWaitMillis=5000`, with abandoned connections reclaimed on borrow) instead of a new `DriverManager` connection per request. Connection settings live in `web/META-INF/context.xml`; container deploys (compose / podman) auto-generate `$CATALINA_BASE/conf/Catalina/localhost/ROOT.xml` via `entrypoint.sh` when `DB_JNDI_RESOURCE=1`, while bare Tomcat deploys still create it manually.
-- `web/WEB-INF/web.xml` declares error-page mappings plus `SecurityHeadersFilter` / `RateLimitFilter` (filters declared in web.xml run before annotation-registered filters); the remaining Servlets/Filters register via `@WebServlet` / `@WebFilter`.
+- `web/WEB-INF/web.xml` declares error-page mappings, `SecurityHeadersFilter` / `RateLimitFilter`, and a `<session-config>` (30-minute idle timeout, COOKIE tracking, HttpOnly; `secure=false` is flipped at the TLS terminator); the remaining Servlets/Filters (including the absolute-cap `SessionAgeFilter`) register via `@WebServlet` / `@WebFilter`. `SecurityHeadersFilter` now sends a strict CSP and all inline scripts have moved to `web/assets/*.js`.
 - `home.html` is the reader home page, guarded by `AuthFilter` and server-rendered by `HomeServlet`: the username is read from the session (never a query parameter), and the page offers catalogue search (`?q=`), genre/author facets, available-only filtering, pagination (`page` / `per_page`, 20 per page by default), the reader's loans (checkout/return/renew), holds/release, upcoming events with RSVP/cancel, and book-detail links. An unauthenticated request is redirected to `/index.html?auth=required`.
+- `history.html`, `profile.html`, and `notifications.html` are also `AuthFilter`-protected and server-rendered: `/history` pages through returned loans; `/profile` lets the reader update only their own display name (<=128) and email (<=255, reusing the registration email syntax check), with a CSRF-checked POST; `/notifications` lists unread and recent notifications and marks them read via `action=read|read_all`. All three load only external scripts, so the Wave A CSP stays unchanged.
+- Operational visibility: `/metrics` serves Prometheus text (request counters and latency histogram, DBCP2 pool and JVM gauges), while `/healthz` and `/readyz` are the liveness/readiness probes; `MetricsFilter` excludes all three paths so scraping does not pollute the counters. Logs remain one-line JSON on stdout, shipped by the container runtime and a host collector (Vector/Fluent Bit/Promtail/CloudWatch); the optional `logback-file.xml` adds a 10 MB × 5 local rolling file. `loadtest/` contains the k6 class-time burst script and runbook for the `maxTotal=25` pool.
 - `target/` must not be committed or served directly (see the warning above).

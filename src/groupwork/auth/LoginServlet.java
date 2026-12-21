@@ -16,6 +16,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import groupwork.db.UserDAO;
+import groupwork.security.SessionAgeFilter;
 
 import static net.logstash.logback.argument.StructuredArguments.kv;
 
@@ -76,6 +77,31 @@ public class LoginServlet extends HttpServlet {
 
         AuthResult result = authenticate(username, password);
         if (result.valid) {
+            // Roadmap item 17: a staff/admin account with confirmed TOTP does
+            // not get a full session from the password step. The pending state
+            // is short-lived and carries no identity attribute, so it cannot
+            // pass AuthFilter/StaffFilter or be mistaken for a login.
+            boolean totpRequired;
+            try {
+                totpRequired = isStaffRole(result.role) && isTotpRequired(result.userId);
+            } catch (SQLException e) {
+                // Fail closed on a service outage: no session is created.
+                LOG.error("totp_state_query_failed", kv("event", "totp_state_query_failed"),
+                        kv("user_id", result.userId), kv("error", e.getMessage()), e);
+                String echoDb = username == null ? "" : username;
+                resp.sendRedirect(req.getContextPath() + "/index.html?error=db&user="
+                        + URLEncoder.encode(echoDb, StandardCharsets.UTF_8));
+                return;
+            }
+            if (totpRequired) {
+                startPendingTwoFactor(req, result.userId);
+                LOG.info("login_2fa_required", kv("event", "login_2fa_required"),
+                        kv("username", username), kv("user_id", result.userId),
+                        kv("client_ip", ClientIp.of(req)));
+                resp.sendRedirect(req.getContextPath() + "/login/totp");
+                return;
+            }
+
             // P0 #1: the session is the authoritative identity. Any pre-login
             // session (created by the page render) is invalidated first to
             // prevent session fixation, then a fresh one carries the identity.
@@ -88,6 +114,12 @@ public class LoginServlet extends HttpServlet {
             // Audit finding 7: carry the user id on the session so the home
             // page can render loans without a per-view findByUsername lookup.
             session.setAttribute("user_id", result.userId);
+            // Roadmap item 12: the role is server-side session state; it is
+            // what the staff console gate reads (never a request parameter).
+            session.setAttribute("role", result.role);
+            // Roadmap item 15: record the login instant so SessionAgeFilter can
+            // enforce an absolute session-age cap independent of idle timeout.
+            session.setAttribute(SessionAgeFilter.LOGIN_AT_ATTR, Instant.now());
             // Fresh CSRF token bound to the new session.
             Csrf.ensureToken(req);
 
@@ -126,25 +158,67 @@ public class LoginServlet extends HttpServlet {
         final boolean dbError;
         final long userId;
         final boolean locked;
+        final String role;
 
         AuthResult(boolean valid, boolean dbError) {
-            this(valid, dbError, -1L, false);
+            this(valid, dbError, -1L, false, UserDAO.ROLE_READER);
         }
 
         AuthResult(boolean valid, boolean dbError, boolean locked) {
-            this(valid, dbError, -1L, locked);
+            this(valid, dbError, -1L, locked, UserDAO.ROLE_READER);
         }
 
         AuthResult(boolean valid, boolean dbError, long userId) {
-            this(valid, dbError, userId, false);
+            this(valid, dbError, userId, false, UserDAO.ROLE_READER);
         }
 
         AuthResult(boolean valid, boolean dbError, long userId, boolean locked) {
+            this(valid, dbError, userId, locked, UserDAO.ROLE_READER);
+        }
+
+        AuthResult(boolean valid, boolean dbError, long userId, boolean locked, String role) {
             this.valid = valid;
             this.dbError = dbError;
             this.userId = userId;
             this.locked = locked;
+            this.role = role == null || role.isBlank() ? UserDAO.ROLE_READER : role;
         }
+    }
+
+    /** True for the privileged roles that can reach the staff console. */
+    static boolean isStaffRole(String role) {
+        if (role == null) {
+            return false;
+        }
+        String value = role.trim();
+        return UserDAO.ROLE_STAFF.equalsIgnoreCase(value)
+                || UserDAO.ROLE_ADMIN.equalsIgnoreCase(value);
+    }
+
+    /**
+     * Starts the short-lived pending-2FA state on a fresh session. The old
+     * (pre-login) session is invalidated first to prevent session fixation.
+     * Only the user id and the start instant are stored — no {@code user},
+     * {@code user_id} or {@code role} attribute — so this session cannot pass
+     * AuthFilter or StaffFilter and cannot be reused as an authenticated one.
+     */
+    private void startPendingTwoFactor(HttpServletRequest req, long userId) {
+        HttpSession old = req.getSession(false);
+        if (old != null) {
+            old.invalidate();
+        }
+        HttpSession session = req.getSession(true);
+        session.setAttribute(TotpVerifyServlet.PENDING_USER_ID, userId);
+        session.setAttribute(TotpVerifyServlet.PENDING_AT, Instant.now());
+        Csrf.ensureToken(req);
+    }
+
+    /**
+     * Reads the TOTP state for a staff account. A database failure propagates
+     * so the caller can fail closed with the generic service-outage message.
+     */
+    private boolean isTotpRequired(long userId) throws SQLException {
+        return users.isTotpEnabled(userId);
     }
 
     /**
@@ -211,7 +285,7 @@ public class LoginServlet extends HttpServlet {
 
         if (valid) {
             resetAttempts(user.id());
-            return new AuthResult(true, false, user.id());
+            return new AuthResult(true, false, user.id(), false, user.effectiveRole());
         }
         recordFailure(user.id());
         return new AuthResult(false, false);

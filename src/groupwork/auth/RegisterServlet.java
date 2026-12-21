@@ -31,7 +31,7 @@ public class RegisterServlet extends HttpServlet {
      * authoritative delivery flow is the reset link itself; this only rejects
      * obviously malformed input at registration time.
      */
-    private static final java.util.regex.Pattern EMAIL_PATTERN =
+    public static final java.util.regex.Pattern EMAIL_PATTERN =
             java.util.regex.Pattern.compile("^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$");
     /** MySQL/MariaDB "Duplicate entry" error code, raised by uq_users_username. */
     private static final int ERR_DUP_ENTRY = 1062;

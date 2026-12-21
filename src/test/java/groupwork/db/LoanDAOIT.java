@@ -60,7 +60,7 @@ class LoanDAOIT {
         Assumptions.assumeTrue(dockerAvailable,
                 "Docker daemon not available; skipping container-based integration test");
 
-        mariadb = new MariaDBContainer<>("mariadb:11")
+        mariadb = new MariaDBContainer<>("mariadb:11.4")
                 .withDatabaseName("groupwork")
                 .withUsername("test")
                 .withPassword("test")

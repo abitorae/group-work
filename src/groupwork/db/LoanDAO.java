@@ -5,16 +5,19 @@ import java.sql.Date;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.sql.Timestamp;
 import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
 
 /**
  * Instance-based data-access object for the {@code loans} table (P2 #16).
  *
- * <p>Reads the current reader's active checkouts (not yet returned) joined to
- * the catalogue title, and implements the loan lifecycle (roadmap 1-4):
- * checkout, return and renewal. Built on the shared {@link Dao} connection
+ * <p>Reads the current reader's active checkouts (not yet returned) and
+ * returned-loan history (roadmap item 18), both joined to the catalogue title,
+ * and implements the loan lifecycle (roadmap 1-4): checkout, return and
+ * renewal. Built on the shared {@link Dao} connection
  * provider with fully parameterized SQL, matching the {@link UserDAO} pattern.
  * The write operations each run inside one transaction on a single connection
  * so the loans row and the {@code books.available_count} counter stay
@@ -50,11 +53,58 @@ public final class LoanDAO {
         NOT_ON_LOAN, OVERDUE, ALREADY_RENEWED
     }
 
+    /** Outcome of a staff return (roadmap item 12). */
+    public enum StaffReturnResult {
+        SUCCESS, NOT_ON_LOAN
+    }
+
+    /**
+     * One active loan as seen by the staff console: the loan row id (not the
+     * book id) is what the return action takes, plus the reader's username and
+     * the title for display. The console never exposes emails.
+     */
+    public record StaffLoanRecord(long loanId, String username, String bookTitle,
+                                  LocalDate dueDate, LocalDateTime borrowedAt) {
+        /** True if the loan is past its due date. */
+        public boolean isOverdue(LocalDate today) {
+            return dueDate != null && dueDate.isBefore(today);
+        }
+    }
+
     /** An active loan row for the "my loans" section. */
     public record LoanRecord(long bookId, String bookTitle, LocalDate dueDate, boolean renewed) {
         /** True if the loan is past its due date (and not yet returned). */
         public boolean isOverdue(LocalDate today) {
             return dueDate != null && dueDate.isBefore(today);
+        }
+    }
+
+    /**
+     * One returned-loan row for the reading history page (roadmap item 18),
+     * joined to its catalogue title. Dates are {@link LocalDateTime} because
+     * {@code loans.borrowed_at}/{@code returned_at} are timestamps; the page
+     * renders them as dates.
+     */
+    public record HistoryRecord(long bookId, String title, String author,
+                                LocalDateTime borrowedAt, LocalDateTime returnedAt,
+                                LocalDate dueDate) {
+    }
+
+    /**
+     * One page of reading history plus the total row count and computed page
+     * count, so the servlet can render prev/next without a second query.
+     * Mirrors {@link CatalogDAO.SearchResult}.
+     */
+    public record HistoryPage(List<HistoryRecord> records, int total, int page,
+                              int perPage, int totalPages) {
+        /** True when a previous page exists. */
+        public boolean hasPrevious() {
+            return page > 1;
+        }
+
+        /** True when a next page exists. */
+        public boolean hasNext() {
+            return page < totalPages;
         }
     }
 
@@ -83,6 +133,76 @@ public final class LoanDAO {
             }
         }
         return out;
+    }
+
+    /**
+     * Returns one page of the reader's returned loans (roadmap item 18),
+     * most recently returned first, joined to the catalogue title/author.
+     *
+     * <p>Pagination is clamped exactly like {@link CatalogDAO#search}: per-page
+     * to 1..{@link CatalogDAO#MAX_PER_PAGE}, page to at least 1 and at most the
+     * computed page count, so an out-of-range request cannot ask for an
+     * unbounded result set. The total comes from a {@code COUNT(*)} over the
+     * same predicate, so the page count is exact.</p>
+     */
+    public HistoryPage findReturnedByUserId(long userId, int page, int perPage)
+            throws SQLException {
+        int safePerPage = CatalogDAO.clampPerPage(perPage);
+        int safePage = Math.max(page, 1);
+
+        String where = " WHERE l.user_id = ? AND l.returned_at IS NOT NULL";
+        try (Connection conn = dao.getConnection()) {
+            int total = countReturned(conn, userId);
+            int pages = CatalogDAO.totalPages(total, safePerPage);
+            if (pages > 0 && safePage > pages) {
+                safePage = pages;
+            }
+            int rowOffset = CatalogDAO.offset(safePage, safePerPage);
+
+            String sql = "SELECT l.book_id, b.title, b.author, l.borrowed_at, "
+                    + "l.returned_at, l.due_date "
+                    + "FROM loans l JOIN books b ON b.id = l.book_id" + where
+                    + " ORDER BY l.returned_at DESC, l.id DESC LIMIT ? OFFSET ?";
+            List<HistoryRecord> out = new ArrayList<>();
+            try (PreparedStatement stmt = conn.prepareStatement(sql)) {
+                stmt.setLong(1, userId);
+                stmt.setInt(2, safePerPage);
+                stmt.setInt(3, rowOffset);
+                try (ResultSet rs = stmt.executeQuery()) {
+                    while (rs.next()) {
+                        Timestamp borrowed = rs.getTimestamp("borrowed_at");
+                        Timestamp returned = rs.getTimestamp("returned_at");
+                        Date due = rs.getDate("due_date");
+                        out.add(new HistoryRecord(
+                                rs.getLong("book_id"),
+                                rs.getString("title"),
+                                rs.getString("author"),
+                                borrowed == null ? null : borrowed.toLocalDateTime(),
+                                returned == null ? null : returned.toLocalDateTime(),
+                                due == null ? null : due.toLocalDate()));
+                    }
+                }
+            }
+            return new HistoryPage(out, total, safePage, safePerPage, pages);
+        }
+    }
+
+    /** Number of returned loans for a reader (history pagination total). */
+    public int countReturnedByUserId(long userId) throws SQLException {
+        try (Connection conn = dao.getConnection()) {
+            return countReturned(conn, userId);
+        }
+    }
+
+    private int countReturned(Connection conn, long userId) throws SQLException {
+        String sql = "SELECT COUNT(*) FROM loans "
+                + "WHERE user_id = ? AND returned_at IS NOT NULL";
+        try (PreparedStatement stmt = conn.prepareStatement(sql)) {
+            stmt.setLong(1, userId);
+            try (ResultSet rs = stmt.executeQuery()) {
+                return rs.next() ? rs.getInt(1) : 0;
+            }
+        }
     }
 
     /**
@@ -151,6 +271,11 @@ public final class LoanDAO {
             if (holder >= 0 && !hasActiveLoan(conn, holder, bookId)) {
                 insertReservationLoan(conn, holder, bookId);
                 decrementAvailable(conn, bookId);
+                // Roadmap item 11: tell the holder their reserved copy is
+                // ready. Written on this transaction connection before the
+                // hold row is deleted, so the notification and the reservation
+                // commit (or roll back) together.
+                insertHoldReadyNotification(conn, holder, bookId);
                 fulfillPositionOneHold(conn, bookId);
             }
             conn.commit();
@@ -161,6 +286,115 @@ public final class LoanDAO {
         } finally {
             conn.setAutoCommit(prevAuto);
             conn.close();
+        }
+    }
+
+    /**
+     * Active loans for the staff console (roadmap item 12), soonest due first,
+     * joined to the reader's username and the catalogue title. Capped at
+     * {@code limit} rows so one console render cannot load the whole table.
+     */
+    public List<StaffLoanRecord> findActive(int limit) throws SQLException {
+        String sql = "SELECT l.id, u.username, b.title, l.due_date, l.borrowed_at "
+                + "FROM loans l JOIN users u ON u.id = l.user_id "
+                + "JOIN books b ON b.id = l.book_id "
+                + "WHERE l.returned_at IS NULL "
+                + "ORDER BY l.due_date, l.id LIMIT ?";
+        List<StaffLoanRecord> out = new ArrayList<>();
+        try (Connection conn = dao.getConnection();
+             PreparedStatement stmt = conn.prepareStatement(sql)) {
+            stmt.setInt(1, Math.max(1, limit));
+            try (ResultSet rs = stmt.executeQuery()) {
+                while (rs.next()) {
+                    Date due = rs.getDate("due_date");
+                    Timestamp borrowed = rs.getTimestamp("borrowed_at");
+                    out.add(new StaffLoanRecord(
+                            rs.getLong("id"),
+                            rs.getString("username"),
+                            rs.getString("title"),
+                            due == null ? null : due.toLocalDate(),
+                            borrowed == null ? null : borrowed.toLocalDateTime()));
+                }
+            }
+        }
+        return out;
+    }
+
+    /**
+     * Staff return by loan id (roadmap item 12): marks the loan returned on
+     * behalf of whichever reader holds it, restores a copy to the shelf, and
+     * runs the same hold-reservation branch as {@link #returnBook}. The whole
+     * operation is one transaction on its own connection; the acting staff id
+     * is not needed for the row (the audit entry records it) but is part of
+     * the signature so call sites stay explicit about "who returned this".
+     *
+     * @return {@link StaffReturnResult#NOT_ON_LOAN} when the id is unknown or
+     *         already returned
+     */
+    public StaffReturnResult returnByLoanId(long loanId, long actorUserId) throws SQLException {
+        Connection conn = dao.getConnection();
+        boolean prevAuto = conn.getAutoCommit();
+        try {
+            conn.setAutoCommit(false);
+            StaffReturnResult result = returnByLoanId(conn, loanId);
+            if (result == StaffReturnResult.SUCCESS) {
+                conn.commit();
+            } else {
+                conn.rollback();
+            }
+            return result;
+        } catch (SQLException e) {
+            conn.rollback();
+            throw e;
+        } finally {
+            conn.setAutoCommit(prevAuto);
+            conn.close();
+        }
+    }
+
+    /**
+     * Staff return on the caller's transaction connection, so the console can
+     * commit the return and its audit entry together. Only the row marked
+     * returned here performs the availability increment and hold reservation,
+     * so a concurrent double-return cannot inflate {@code available_count}.
+     */
+    public StaffReturnResult returnByLoanId(Connection conn, long loanId) throws SQLException {
+        if (markReturnedById(conn, loanId) == 0) {
+            return StaffReturnResult.NOT_ON_LOAN;
+        }
+        long bookId = findBookIdByLoan(conn, loanId);
+        if (bookId < 0) {
+            return StaffReturnResult.NOT_ON_LOAN;
+        }
+        incrementAvailable(conn, bookId);
+        long holder = positionOneHolder(conn, bookId);
+        if (holder >= 0 && !hasActiveLoan(conn, holder, bookId)) {
+            insertReservationLoan(conn, holder, bookId);
+            decrementAvailable(conn, bookId);
+            insertHoldReadyNotification(conn, holder, bookId);
+            fulfillPositionOneHold(conn, bookId);
+        }
+        return StaffReturnResult.SUCCESS;
+    }
+
+    /** Marks one loan id returned when it is still active. */
+    private int markReturnedById(Connection conn, long loanId) throws SQLException {
+        String sql = "UPDATE loans SET returned_at = NOW() "
+                + "WHERE id = ? AND returned_at IS NULL";
+        try (PreparedStatement stmt = conn.prepareStatement(sql)) {
+            stmt.setLong(1, loanId);
+            return stmt.executeUpdate();
+        }
+    }
+
+    /** Returns the book id for a loan row (valid after it has been marked returned). */
+    private long findBookIdByLoan(Connection conn, long loanId) throws SQLException {
+        String sql = "SELECT book_id FROM loans WHERE id = ?";
+        try (PreparedStatement stmt = conn.prepareStatement(sql)) {
+            stmt.setLong(1, loanId);
+            try (ResultSet rs = stmt.executeQuery()) {
+                return rs.next() ? rs.getLong("book_id") : -1L;
+            }
         }
     }
 
@@ -343,6 +577,27 @@ public final class LoanDAO {
                 + "WHERE user_id = ? AND book_id = ? AND returned_at IS NULL";
         try (PreparedStatement stmt = conn.prepareStatement(sql)) {
             stmt.setLong(1, userId);
+            stmt.setLong(2, bookId);
+            stmt.executeUpdate();
+        }
+    }
+
+    /**
+     * Roadmap item 11: inserts the {@code hold_ready} notification for the
+     * holder whose reserved copy was just created. One statement
+     * ({@code INSERT ... SELECT} over the book title) with the table's dedupe
+     * key, so a retried return cannot create a duplicate notification.
+     */
+    private void insertHoldReadyNotification(Connection conn, long holder, long bookId)
+            throws SQLException {
+        String sql = "INSERT INTO notifications "
+                + "(user_id, kind, title, body, link_url, ref_type, ref_id) "
+                + "SELECT ?, 'hold_ready', LEFT(CONCAT('《', b.title, '》预约可取'), 255), "
+                + "NULL, CONCAT('/book?id=', b.id), 'book', b.id "
+                + "FROM books b WHERE b.id = ? "
+                + "ON DUPLICATE KEY UPDATE id = id";
+        try (PreparedStatement stmt = conn.prepareStatement(sql)) {
+            stmt.setLong(1, holder);
             stmt.setLong(2, bookId);
             stmt.executeUpdate();
         }

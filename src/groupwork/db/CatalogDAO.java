@@ -216,6 +216,48 @@ public final class CatalogDAO {
         return out;
     }
 
+    /**
+     * Inserts a catalogue item (roadmap item 12, staff console) on its own
+     * connection and returns the generated id. {@code available_count} starts
+     * equal to {@code total_count}, so a newly added title is immediately
+     * borrowable. Input lengths are validated by the servlet.
+     */
+    public long insertBook(String title, String author, String isbn,
+                           String callNumber, String subject, String edition,
+                           int totalCount) throws SQLException {
+        try (Connection conn = dao.getConnection()) {
+            return insertBook(conn, title, author, isbn, callNumber, subject,
+                    edition, totalCount);
+        }
+    }
+
+    /**
+     * Inserts a catalogue item on the caller's transaction connection, so a
+     * console action can commit the row and its audit entry together.
+     */
+    public long insertBook(Connection conn, String title, String author, String isbn,
+                           String callNumber, String subject, String edition,
+                           int totalCount) throws SQLException {
+        String sql = "INSERT INTO books "
+                + "(title, author, isbn, call_number, subject, edition, "
+                + "total_count, available_count) VALUES (?, ?, ?, ?, ?, ?, ?, ?)";
+        try (PreparedStatement stmt = conn.prepareStatement(sql,
+                java.sql.Statement.RETURN_GENERATED_KEYS)) {
+            stmt.setString(1, title);
+            stmt.setString(2, author);
+            stmt.setString(3, isbn);
+            stmt.setString(4, callNumber);
+            stmt.setString(5, subject);
+            stmt.setString(6, edition);
+            stmt.setInt(7, totalCount);
+            stmt.setInt(8, totalCount);
+            stmt.executeUpdate();
+            try (ResultSet keys = stmt.getGeneratedKeys()) {
+                return keys.next() ? keys.getLong(1) : -1L;
+            }
+        }
+    }
+
     /* ---- internals ---------------------------------------------------- */
 
     private int count(Connection conn, String where, String like,

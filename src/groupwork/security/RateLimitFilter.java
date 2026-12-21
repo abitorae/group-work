@@ -85,7 +85,9 @@ public class RateLimitFilter implements Filter {
 
     private static boolean isRateLimited(String path) {
         return "/login".equals(path) || "/register".equals(path)
-                || "/reset".equals(path) || "/reset/confirm".equals(path);
+                || "/reset".equals(path) || "/reset/confirm".equals(path)
+                // Roadmap item 17: the TOTP challenge is a credential endpoint.
+                || "/login/totp".equals(path);
     }
 
     private Bucket bucketFor(String ip) {

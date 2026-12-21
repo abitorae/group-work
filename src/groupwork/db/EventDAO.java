@@ -104,6 +104,10 @@ public final class EventDAO {
                 return RsvpResult.FULL;
             }
             insertRsvp(conn, userId, eventId);
+            // Roadmap item 11: in-app RSVP confirmation, written in the same
+            // transaction as the registration. The notifications dedupe key
+            // (user_id, 'event_rsvp', 'event', event_id) makes a retry a no-op.
+            insertRsvpNotification(conn, userId, eventId);
             conn.commit();
             return RsvpResult.SUCCESS;
         } catch (SQLException e) {
@@ -137,6 +141,40 @@ public final class EventDAO {
         } finally {
             conn.setAutoCommit(prevAuto);
             conn.close();
+        }
+    }
+
+    /**
+     * Creates one event/announcement (roadmap item 12, staff console) on its
+     * own connection and returns the generated id. {@code capacity = 0} means
+     * unlimited, matching the RSVP semantics. Input lengths and the timestamp
+     * are validated by the servlet.
+     */
+    public long createEvent(String title, String body, LocalDateTime startsAt,
+                            int capacity) throws SQLException {
+        try (Connection conn = dao.getConnection()) {
+            return createEvent(conn, title, body, startsAt, capacity);
+        }
+    }
+
+    /**
+     * Creates an event on the caller's transaction connection, so a console
+     * action can commit the row and its audit entry together.
+     */
+    public long createEvent(Connection conn, String title, String body,
+                            LocalDateTime startsAt, int capacity) throws SQLException {
+        String sql = "INSERT INTO events (title, body, starts_at, capacity, "
+                + "registered_count) VALUES (?, ?, ?, ?, 0)";
+        try (PreparedStatement stmt = conn.prepareStatement(sql,
+                java.sql.Statement.RETURN_GENERATED_KEYS)) {
+            stmt.setString(1, title);
+            stmt.setString(2, body);
+            stmt.setTimestamp(3, Timestamp.valueOf(startsAt));
+            stmt.setInt(4, capacity);
+            stmt.executeUpdate();
+            try (ResultSet keys = stmt.getGeneratedKeys()) {
+                return keys.next() ? keys.getLong(1) : -1L;
+            }
         }
     }
 
@@ -188,6 +226,22 @@ public final class EventDAO {
 
     private void insertRsvp(Connection conn, long userId, long eventId) throws SQLException {
         String sql = "INSERT INTO event_rsvps (user_id, event_id) VALUES (?, ?)";
+        try (PreparedStatement stmt = conn.prepareStatement(sql)) {
+            stmt.setLong(1, userId);
+            stmt.setLong(2, eventId);
+            stmt.executeUpdate();
+        }
+    }
+
+    /** Roadmap item 11: one idempotent {@code event_rsvp} notification. */
+    private void insertRsvpNotification(Connection conn, long userId, long eventId)
+            throws SQLException {
+        String sql = "INSERT INTO notifications "
+                + "(user_id, kind, title, body, link_url, ref_type, ref_id) "
+                + "SELECT ?, 'event_rsvp', LEFT(CONCAT('已报名：', e.title), 255), "
+                + "NULL, '/home.html', 'event', e.id "
+                + "FROM events e WHERE e.id = ? "
+                + "ON DUPLICATE KEY UPDATE id = id";
         try (PreparedStatement stmt = conn.prepareStatement(sql)) {
             stmt.setLong(1, userId);
             stmt.setLong(2, eventId);

@@ -9,6 +9,18 @@
   result) via net.logstash.logback.argument.StructuredArguments; the
   LogstashEncoder renders them as top-level JSON fields so they can feed
   future rate-limiting.
+
+  Shipping contract (roadmap item 20): the app only writes JSON lines to
+  stdout. The container runtime captures stdout (docker/podman logs, journald,
+  k8s), and a host collector (Vector / Fluent Bit / Promtail / CloudWatch
+  agent) tails that stream. There is deliberately no network appender and no
+  shipping SDK in the WAR.
+
+  Optional local file mirror: `logback-file.xml` (same directory) adds a
+  SizeAndTimeBasedRollingPolicy appender at ${LOG_DIR:-/var/log/groupwork}/app.json
+  (10 MB x 5). It is NOT active by default; enable it by pointing logback at it:
+      -Dlogback.configurationFile=.../WEB-INF/classes/logback-file.xml -DLOG_DIR=/var/log/groupwork
+  See podman.md for the container commands.
 -->
 <configuration>
     <appender name="JSON" class="ch.qos.logback.core.ConsoleAppender">

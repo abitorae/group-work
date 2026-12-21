@@ -38,9 +38,12 @@
 #
 # NOTE on probes: podman kube play only supports livenessProbe; startupProbe and
 # readinessProbe are unsupported and silently dropped (see containers/podman
-# kubernetes_support.md). DB readiness is handled app-side: the app container
-# below sets WAIT_FOR_DB=1, and the app image installs netcat-openbsd so
-# entrypoint.sh's `nc` probe actually runs before Tomcat starts.
+# kubernetes_support.md). The app container therefore declares a livenessProbe
+# on /healthz (no DB access, so a DB outage never restarts the app), while DB
+# readiness is handled app-side: the app container sets WAIT_FOR_DB=1, and the
+# app image installs netcat-openbsd so entrypoint.sh's `nc` probe actually runs
+# before Tomcat starts. GET /readyz exists for real Kubernetes and compose,
+# where a readiness probe is supported.
 apiVersion: v1
 kind: Pod
 metadata:
@@ -49,9 +52,11 @@ metadata:
     app: groupwork
 spec:
   # A Kubernetes Pod has no `depends_on`. podman kube play only supports
-  # livenessProbe (startupProbe/readinessProbe are silently dropped), so no
-  # probes are declared here; DB readiness is handled app-side: the app container
-  # sets WAIT_FOR_DB=1 and the app image ships netcat-openbsd for the probe.
+  # livenessProbe (startupProbe/readinessProbe are silently dropped), so the
+  # app container declares a livenessProbe on /healthz below; a readinessProbe
+  # on /readyz is added by real Kubernetes manifests (not representable here).
+  # DB readiness is also handled app-side: the app container sets WAIT_FOR_DB=1
+  # and the app image ships netcat-openbsd for the probe.
   # (An init container pinging 127.0.0.1:3306 would deadlock: the db container it
   # waits for cannot start until the init container exits.)
   containers:
@@ -104,10 +109,26 @@ spec:
         # startup/readiness probes, so this is what actually gates startup here.
         - name: WAIT_FOR_DB
           value: "1"
+        # Roadmap item 20: GET /metrics (Prometheus text) is served on the same
+        # hostPort. Restrict it at the reverse proxy, or add
+        #   - name: METRICS_TOKEN
+        #     valueFrom: { secretKeyRef: { name: groupwork-metrics, key: token } }
+        # so scrapes must send "Authorization: Bearer <token>". See podman.md.
       ports:
         - name: http
           containerPort: 8080
           hostPort: 8080
+      # Roadmap item 13: livenessProbe (supported by podman kube play). The app
+      # is alive when /healthz answers; that path does no DB access, so a DB
+      # outage never restarts the app. initialDelaySeconds covers Tomcat startup;
+      # periodSeconds keeps the check cheap. /readyz is intentionally not used
+      # here because podman drops readinessProbe.
+      livenessProbe:
+        httpGet:
+          path: /healthz
+          port: 8080
+        initialDelaySeconds: 30
+        periodSeconds: 10
   volumes:
     # db-data: MariaDB data directory (/var/lib/mysql). A persistentVolumeClaim
     # is backed by `podman kube play` with a Podman-managed named volume named

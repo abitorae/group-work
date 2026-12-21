@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Optional logging profile (roadmap item 20): stdout JSON PLUS a rolling JSON
+  file. The default `logback.xml` stays stdout-only and is what ships/behaves
+  by default; this file is only read when logback is pointed at it explicitly.
+
+  Why a separate file instead of a conditional appender in logback.xml:
+  logback's <if> conditional processing needs Janino on the classpath, and this
+  project deliberately adds no new dependency for log shipping. Selecting a
+  different configuration file through logback's own system property is the
+  dependency-free gate.
+
+  Enable it (container):
+      JAVA_OPTS="-Dlogback.configurationFile=/etc/tomcat10/webapps/ROOT/WEB-INF/classes/logback-file.xml -DLOG_DIR=/var/log/groupwork"
+  and mount /var/log/groupwork writable by the `tomcat` user. See podman.md
+  ("日志投递") for compose / podman commands.
+
+  The file appender is local disk only: no network appender, no shipping SDK.
+  Shipping is the collector's job (container stdout -> runtime log driver ->
+  Vector / Fluent Bit / Promtail / CloudWatch agent), see podman.md.
+-->
+<configuration>
+    <appender name="JSON" class="ch.qos.logback.core.ConsoleAppender">
+        <encoder class="net.logstash.logback.encoder.LogstashEncoder"/>
+    </appender>
+
+    <appender name="JSON_FILE" class="ch.qos.logback.core.rolling.RollingFileAppender">
+        <file>${LOG_DIR:-/var/log/groupwork}/app.json</file>
+        <rollingPolicy class="ch.qos.logback.core.rolling.SizeAndTimeBasedRollingPolicy">
+            <fileNamePattern>${LOG_DIR:-/var/log/groupwork}/app.%d{yyyy-MM-dd}.%i.json.gz</fileNamePattern>
+            <!-- 10 MB per file, keep 5 historic files per day, then rotate. -->
+            <maxFileSize>10MB</maxFileSize>
+            <maxHistory>5</maxHistory>
+            <totalSizeCap>50MB</totalSizeCap>
+            <cleanHistoryOnStart>true</cleanHistoryOnStart>
+        </rollingPolicy>
+        <encoder class="net.logstash.logback.encoder.LogstashEncoder"/>
+    </appender>
+
+    <root level="INFO">
+        <appender-ref ref="JSON"/>
+        <appender-ref ref="JSON_FILE"/>
+    </root>
+</configuration>

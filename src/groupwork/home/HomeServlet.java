@@ -5,6 +5,8 @@ import groupwork.auth.Csrf;
 import groupwork.db.CatalogDAO;
 import groupwork.db.EventDAO;
 import groupwork.db.LoanDAO;
+import groupwork.db.NotificationDAO;
+import groupwork.db.UserDAO;
 
 import jakarta.servlet.ServletException;
 import jakarta.servlet.annotation.WebServlet;
@@ -35,8 +37,10 @@ import static net.logstash.logback.argument.StructuredArguments.kv;
  * <p>{@code web/home.html} is the static shell/template: layout, i18n keys and
  * section markers. This servlet reads the logged-in reader from the session
  * (guaranteed by {@code AuthFilter}), queries the catalogue, the reader's active
- * loans and upcoming events through the instance DAOs, and injects the rendered
- * rows into the template before serving the HTML.</p>
+ * loans, upcoming events, profile and unread notifications through the instance
+ * DAOs, and injects the rendered rows into the template before serving the
+ * HTML. The greeting prefers {@code users.display_name} (roadmap item 19) and
+ * the nav badge shows the unread notification count (roadmap item 11).</p>
  *
  * <p>The servlet is mapped to exactly {@code /home.html}, so the existing
  * {@code AuthFilter} mapping and the {@code LoginServlet} redirect target keep
@@ -57,6 +61,10 @@ public class HomeServlet extends HttpServlet {
     private static final String PAGINATION = "<!--PAGINATION-->";
     private static final String USERNAME = "<!--USERNAME-->";
     private static final String NOTICE = "<!--NOTICE-->";
+    /** Roadmap item 11: unread-notification badge in the nav. */
+    private static final String NOTIFICATION_BADGE = "<!--NOTIFICATION_BADGE-->";
+    /** Roadmap item 12: staff-console nav link, rendered only for staff/admin. */
+    private static final String STAFF_CONSOLE_LINK = "<!--STAFF_CONSOLE_LINK-->";
     /** Generic greeting shown when no session user is present (defensive; AuthFilter normally guarantees one). */
     private static final String GUEST_GREETING = "读者";
 
@@ -96,9 +104,27 @@ public class HomeServlet extends HttpServlet {
     private static volatile EventsSnapshot cachedEvents;
 
     /* Stateless DAOs: one instance per servlet lifetime is safe. */
-    private final CatalogDAO catalog = new CatalogDAO();
-    private final LoanDAO loans = new LoanDAO();
-    private final EventDAO events = new EventDAO();
+    private final CatalogDAO catalog;
+    private final LoanDAO loans;
+    private final EventDAO events;
+    private final UserDAO users;
+    private final NotificationDAO notifications;
+
+    /** Container constructor: uses the shared JNDI connection provider. */
+    public HomeServlet() {
+        this(new CatalogDAO(), new LoanDAO(), new EventDAO(),
+                new UserDAO(), new NotificationDAO());
+    }
+
+    /** Constructor injection for unit tests; not invoked by the container. */
+    HomeServlet(CatalogDAO catalog, LoanDAO loans, EventDAO events,
+                UserDAO users, NotificationDAO notifications) {
+        this.catalog = catalog;
+        this.loans = loans;
+        this.events = events;
+        this.users = users;
+        this.notifications = notifications;
+    }
 
     @Override
     protected void doGet(HttpServletRequest req, HttpServletResponse resp)
@@ -108,6 +134,8 @@ public class HomeServlet extends HttpServlet {
         // Audit finding 7: LoginServlet stores the user id on the session, so
         // the home page no longer needs a per-view findByUsername lookup.
         Long sessionUserId = session == null ? null : (Long) session.getAttribute("user_id");
+        // Roadmap item 12: the role is session state written at login.
+        String sessionRole = session == null ? null : (String) session.getAttribute("role");
         // AuthFilter guarantees this; keep a defensive redirect in case the
         // servlet is ever reached through a differently-mapped path.
         if (username == null) {
@@ -134,6 +162,8 @@ public class HomeServlet extends HttpServlet {
         List<EventDAO.EventRecord> upcoming;
         Set<Long> rsvpEventIds;
         CatalogDAO.Facets facets;
+        UserDAO.Profile profile;
+        int unread;
         boolean eventsCached;
         try {
             search = catalog.search(query, genre, author, availableOnly, page, perPage);
@@ -143,17 +173,35 @@ public class HomeServlet extends HttpServlet {
             upcoming = eventResult.events();
             eventsCached = eventResult.cached();
             rsvpEventIds = userId < 0 ? Set.of() : events.findRsvpEventIds(userId);
+            // Roadmap item 19: the greeting prefers the optional display name.
+            profile = userId < 0 ? null : users.findProfile(userId).orElse(null);
+            // Roadmap item 11: one cheap indexed INSERT...SELECT per render, so
+            // overdue notices appear without a scheduler; the dedupe key makes
+            // repeating it a no-op. Then read the unread badge count.
+            if (userId >= 0) {
+                notifications.ensureOverdueNotifications(userId);
+                unread = notifications.countUnread(userId);
+            } else {
+                unread = 0;
+            }
         } catch (SQLException e) {
             throw new ServletException("Home page query failed", e);
         }
 
         // Server-render the identity from the session (never from a query param).
+        // A non-blank display_name wins; otherwise fall back to the username.
         String displayName = username == null ? GUEST_GREETING : username;
+        if (profile != null && profile.displayName() != null
+                && !profile.displayName().isBlank()) {
+            displayName = profile.displayName();
+        }
         // Loan-action forms post back to /loan and must carry the session's
         // synchronizer token; ensure one exists for this render.
         String csrf = Csrf.ensureToken(req);
         String html = template
                 .replace(USERNAME, escape(displayName))
+                .replace(NOTIFICATION_BADGE, renderBadge(unread))
+                .replace(STAFF_CONSOLE_LINK, renderStaffLink(sessionRole))
                 .replace(SEARCH_Q, escape(query))
                 .replace(NOTICE, renderNotice(req.getParameter("error"), req.getParameter("ok")))
                 .replace(FACET_CONTROLS, renderFacets(facets, query, genre, author, availableOnly))
@@ -172,7 +220,7 @@ public class HomeServlet extends HttpServlet {
                 kv("query", query), kv("results", search.books().size()),
                 kv("page", search.page()), kv("total", search.total()),
                 kv("loans", activeLoans.size()), kv("events", upcoming.size()),
-                kv("events_cached", eventsCached));
+                kv("events_cached", eventsCached), kv("unread", unread));
     }
 
     /**
@@ -284,6 +332,43 @@ public class HomeServlet extends HttpServlet {
                 + "<input type=\"hidden\" name=\"book_id\" value=\"" + bookId + "\">"
                 + "<button type=\"submit\" class=\"loan-item__btn\" data-i18n=\""
                 + i18nKey + "\">" + label + "</button></form>";
+    }
+
+    /**
+     * Roadmap item 12: the staff-console nav link, rendered only when the
+     * session role is {@code staff} or {@code admin}. Readers get an empty
+     * string, so the link never appears for them. Package-private static so
+     * the pure rendering is unit-testable.
+     */
+    static String renderStaffLink(String role) {
+        if (role == null) {
+            return "";
+        }
+        String value = role.trim();
+        if (!UserDAO.ROLE_STAFF.equalsIgnoreCase(value)
+                && !UserDAO.ROLE_ADMIN.equalsIgnoreCase(value)) {
+            return "";
+        }
+        return "<a class=\"nav-label\" href=\"/admin\" "
+                + "data-i18n=\"nav_staff_console\">管理控制台</a>";
+    }
+
+    /**
+     * Roadmap item 11: the nav link to {@code /notifications} with the unread
+     * count. The count span is omitted at zero so the badge does not shout
+     * "0"; the link itself always renders so the page is reachable.
+     * Package-private static so the pure rendering is unit-testable.
+     */
+    static String renderBadge(int unread) {
+        StringBuilder sb = new StringBuilder();
+        sb.append("<a class=\"nav-notice\" href=\"/notifications\" ")
+          .append("aria-label=\"通知\" data-i18n-attr=\"aria-label:notif_badge_aria\">")
+          .append("<span data-i18n=\"notif_title\">通知</span>");
+        if (unread > 0) {
+            sb.append("<span class=\"nav-notice__count\">").append(unread).append("</span>");
+        }
+        sb.append("</a>");
+        return sb.toString();
     }
 
     /**
@@ -496,10 +581,10 @@ public class HomeServlet extends HttpServlet {
 
     /**
      * Minimal HTML escaping for text injected into element bodies/attributes.
-     * Package-private (not private) so the pure escaping logic can be unit
-     * tested directly without a servlet container; visibility only.
+     * Public so other packages (admin, auth) can call it as a shared helper;
+     * also directly testable without a servlet container.
      */
-    static String escape(String s) {
+    public static String escape(String s) {
         if (s == null) {
             return "";
         }

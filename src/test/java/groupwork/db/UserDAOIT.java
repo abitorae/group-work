@@ -56,7 +56,7 @@ class UserDAOIT {
         Assumptions.assumeTrue(dockerAvailable,
                 "Docker daemon not available; skipping container-based integration test");
 
-        mariadb = new MariaDBContainer<>("mariadb:11")
+        mariadb = new MariaDBContainer<>("mariadb:11.4")
                 .withDatabaseName("groupwork")
                 .withUsername("test")
                 .withPassword("test")
@@ -184,7 +184,9 @@ class UserDAOIT {
         UserDAO.UserRecord before = userDAO.findByUsername("dave");
         long id = before.id();
 
-        userDAO.recordLoginFailure(id, 5, 5); // arm the lock
+        for (int i = 0; i < 5; i++) {
+            userDAO.recordLoginFailure(id, 5, 5); // arm the lock
+        }
         UserDAO.UserRecord locked = userDAO.findByUsername("dave");
         assertTrue(locked.isLocked(Instant.now()));
 

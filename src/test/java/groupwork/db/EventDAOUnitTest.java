@@ -41,6 +41,7 @@ class EventDAOUnitTest {
     @Mock private PreparedStatement insertStmt;
     @Mock private PreparedStatement deleteStmt;
     @Mock private PreparedStatement decrementStmt;
+    @Mock private PreparedStatement notifStmt;
     @Mock private ResultSet eventRs;
     @Mock private ResultSet rsvpExistsRs;
 
@@ -63,6 +64,9 @@ class EventDAOUnitTest {
                 .thenReturn(deleteStmt);
         lenient().when(conn.prepareStatement(contains("GREATEST")))
                 .thenReturn(decrementStmt);
+        // Roadmap item 11: the RSVP confirmation notification.
+        lenient().when(conn.prepareStatement(contains("INSERT INTO notifications")))
+                .thenReturn(notifStmt);
     }
 
     @Test
@@ -160,6 +164,47 @@ class EventDAOUnitTest {
                 eventDAO.cancelRsvp(USER_ID, EVENT_ID));
 
         verifyNoInteractions(decrementStmt);
+        verify(conn, never()).commit();
+    }
+
+    @Test
+    void rsvpWritesAnIdempotentEventRsvpNotificationInTheSameTransaction() throws SQLException {
+        when(eventStmt.executeQuery()).thenReturn(eventRs);
+        when(eventRs.next()).thenReturn(true);
+        when(rsvpExistsStmt.executeQuery()).thenReturn(rsvpExistsRs);
+        when(rsvpExistsRs.next()).thenReturn(false);
+        when(incrementStmt.executeUpdate()).thenReturn(1);
+        when(insertStmt.executeUpdate()).thenReturn(1);
+        when(notifStmt.executeUpdate()).thenReturn(1);
+
+        assertEquals(EventDAO.RsvpResult.SUCCESS, eventDAO.rsvp(USER_ID, EVENT_ID));
+
+        ArgumentCaptor<String> sql = ArgumentCaptor.forClass(String.class);
+        verify(conn, org.mockito.Mockito.atLeastOnce()).prepareStatement(sql.capture());
+        String notif = sql.getAllValues().stream()
+                .filter(t -> t.contains("INSERT INTO notifications"))
+                .findFirst().orElseThrow();
+        assertTrue(notif.contains("'event_rsvp'"));
+        assertTrue(notif.contains("ON DUPLICATE KEY UPDATE id = id"));
+        verify(notifStmt).setLong(1, USER_ID);
+        verify(notifStmt).setLong(2, EVENT_ID);
+        verify(conn).commit();
+    }
+
+    @Test
+    void rsvpWithoutAConfirmationRowStillCommits() throws SQLException {
+        when(eventStmt.executeQuery()).thenReturn(eventRs);
+        when(eventRs.next()).thenReturn(true);
+        when(rsvpExistsStmt.executeQuery()).thenReturn(rsvpExistsRs);
+        when(rsvpExistsRs.next()).thenReturn(false);
+        when(incrementStmt.executeUpdate()).thenReturn(1);
+        when(insertStmt.executeUpdate()).thenReturn(1);
+        when(notifStmt.executeUpdate()).thenThrow(new SQLException("notif write failed"));
+
+        org.junit.jupiter.api.Assertions.assertThrows(SQLException.class,
+                () -> eventDAO.rsvp(USER_ID, EVENT_ID));
+
+        verify(conn).rollback();
         verify(conn, never()).commit();
     }
 }

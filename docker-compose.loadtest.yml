@@ -1,0 +1,46 @@
+# Load-test overlay for the class-time burst profile (roadmap item 16).
+#
+# Use it together with the normal compose file so k6 joins the same network as
+# the app and can reach it as http://app:8080:
+#
+#   docker compose -f docker-compose.yml -f docker-compose.loadtest.yml \
+#       up --abort-on-container-exit k6
+#
+# or run just the load generator once the app is up:
+#
+#   docker compose -f docker-compose.yml -f docker-compose.loadtest.yml \
+#       run --rm k6
+#
+# Results (k6 summary JSON) land in ./loadtest/results/.
+#
+# The script itself lives in loadtest/k6.js and its runbook in loadtest/README.md.
+services:
+  k6:
+    image: grafana/k6:0.54.0
+    # Throwaway load-test container: run as root so the bind-mounted
+    # ./loadtest/results directory (created by the compose engine) is writable.
+    user: "0:0"
+    depends_on:
+      app:
+        condition: service_healthy
+    environment:
+      BASE_URL: http://app:8080
+      READERS: ${READERS:-25}
+      READER_PASSWORD: ${READER_PASSWORD:-Lt-Secret-2026!}
+      # 1 (default): setup logs each reader in once and VUs adopt the session.
+      # 0: every VU logs in itself (needs distinct source IPs / no limiter).
+      PREAUTH: ${PREAUTH:-1}
+      # "1" makes any 5xx fail the run (rate==0). Defaults to the 1% error
+      # budget, because a deliberately saturated pool is one of the findings.
+      STRICT_5XX: ${STRICT_5XX:-0}
+      # No anonymous usage telemetry; the load test should work offline.
+      K6_NO_USAGE_REPORT: "true"
+    volumes:
+      - ./loadtest:/scripts:ro
+      - ./loadtest/results:/results
+    command:
+      - run
+      - --summary-export=/results/summary.json
+      - --tag=testid=class_time_burst
+      - /scripts/k6.js
+    restart: "no"

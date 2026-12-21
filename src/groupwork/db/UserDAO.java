@@ -6,6 +6,8 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Timestamp;
 import java.time.Instant;
+import java.time.LocalDateTime;
+import java.util.Optional;
 
 /**
  * Instance-based data-access object for the {@code users} table.
@@ -33,24 +35,54 @@ public final class UserDAO {
         this.dao = dao;
     }
 
+    /** Role granted to every account that has no explicit role. */
+    public static final String ROLE_READER = "reader";
+    /** Accepted privileged roles (roadmap item 12). */
+    public static final String ROLE_STAFF = "staff";
+    public static final String ROLE_ADMIN = "admin";
+
     /**
      * A row from the {@code users} table. The lockout window is exposed as an
-     * {@link Instant} so callers do not depend on JDBC types.
+     * {@link Instant} so callers do not depend on JDBC types. {@code role} is
+     * the Wave C role gate ({@code reader}/{@code staff}/{@code admin}).
      */
     public record UserRecord(long id, String passwordHash,
-                             int failedAttempts, Instant lockedUntil) {
+                             int failedAttempts, Instant lockedUntil, String role) {
+
+        /**
+         * Backwards-compatible constructor for callers/tests written before
+         * the role column existed; the account is treated as a plain reader.
+         */
+        public UserRecord(long id, String passwordHash,
+                          int failedAttempts, Instant lockedUntil) {
+            this(id, passwordHash, failedAttempts, lockedUntil, ROLE_READER);
+        }
+
         /** True if the account is locked at the given instant. */
         public boolean isLocked(Instant now) {
             return lockedUntil != null && lockedUntil.isAfter(now);
+        }
+
+        /** Role, normalized to {@code reader} when the column was NULL. */
+        public String effectiveRole() {
+            return role == null || role.isBlank() ? ROLE_READER : role;
+        }
+
+        /** True for {@code staff} or {@code admin} (case-insensitive). */
+        public boolean isStaff() {
+            String value = effectiveRole();
+            return ROLE_STAFF.equalsIgnoreCase(value) || ROLE_ADMIN.equalsIgnoreCase(value);
         }
     }
 
     /**
      * Returns the user row for {@code username}, or {@code null} if no such
-     * username exists.
+     * username exists. {@code role} is selected alongside the credential and
+     * lockout columns so login can apply the staff/2FA gate without a second
+     * query.
      */
     public UserRecord findByUsername(String username) throws SQLException {
-        String sql = "SELECT id, password, failed_attempts, locked_until "
+        String sql = "SELECT id, password, failed_attempts, locked_until, role "
                 + "FROM users WHERE username = ?";
         try (Connection conn = dao.getConnection();
              PreparedStatement stmt = conn.prepareStatement(sql)) {
@@ -64,8 +96,200 @@ public final class UserDAO {
                         rs.getLong("id"),
                         rs.getString("password"),
                         rs.getInt("failed_attempts"),
-                        lockedUntil == null ? null : lockedUntil.toInstant());
+                        lockedUntil == null ? null : lockedUntil.toInstant(),
+                        rs.getString("role"));
             }
+        }
+    }
+
+    /** Returns the role for {@code id}, or {@code null} when the row is gone. */
+    public String findRole(long id) throws SQLException {
+        String sql = "SELECT role FROM users WHERE id = ?";
+        try (Connection conn = dao.getConnection();
+             PreparedStatement stmt = conn.prepareStatement(sql)) {
+            stmt.setLong(1, id);
+            try (ResultSet rs = stmt.executeQuery()) {
+                if (!rs.next()) {
+                    return null;
+                }
+                String role = rs.getString("role");
+                return role == null || role.isBlank() ? ROLE_READER : role;
+            }
+        }
+    }
+
+    /**
+     * Sets the role for {@code id}. The caller (a future user-management
+     * endpoint) is responsible for restricting the accepted values; this DAO
+     * binds whatever it is given so the column length is the only DB guard.
+     */
+    public void setRole(long id, String role) throws SQLException {
+        String sql = "UPDATE users SET role = ? WHERE id = ?";
+        try (Connection conn = dao.getConnection();
+             PreparedStatement stmt = conn.prepareStatement(sql)) {
+            stmt.setString(1, role);
+            stmt.setLong(2, id);
+            stmt.executeUpdate();
+        }
+    }
+
+    /** Returns the username for {@code id}, or {@code null} when absent. */
+    public String findUsername(long id) throws SQLException {
+        String sql = "SELECT username FROM users WHERE id = ?";
+        try (Connection conn = dao.getConnection();
+             PreparedStatement stmt = conn.prepareStatement(sql)) {
+            stmt.setLong(1, id);
+            try (ResultSet rs = stmt.executeQuery()) {
+                return rs.next() ? rs.getString("username") : null;
+            }
+        }
+    }
+
+    /**
+     * TOTP enrollment state (roadmap item 17). The secret is only exposed to
+     * the enrollment page while it is being confirmed; it is never logged.
+     */
+    public record TotpState(String secret, boolean enabled, Long lastUsedStep) {
+    }
+
+    /** Returns the TOTP columns for {@code id}, or empty when the row is gone. */
+    public Optional<TotpState> findTotp(long id) throws SQLException {
+        String sql = "SELECT totp_secret, totp_enabled, totp_last_used_step "
+                + "FROM users WHERE id = ?";
+        try (Connection conn = dao.getConnection();
+             PreparedStatement stmt = conn.prepareStatement(sql)) {
+            stmt.setLong(1, id);
+            try (ResultSet rs = stmt.executeQuery()) {
+                if (!rs.next()) {
+                    return Optional.empty();
+                }
+                long step = rs.getLong("totp_last_used_step");
+                boolean stepNull = rs.wasNull();
+                return Optional.of(new TotpState(
+                        rs.getString("totp_secret"),
+                        rs.getInt("totp_enabled") != 0,
+                        stepNull ? null : step));
+            }
+        }
+    }
+
+    /** True when the account has confirmed TOTP enrollment. */
+    public boolean isTotpEnabled(long id) throws SQLException {
+        return findTotp(id).map(TotpState::enabled).orElse(false);
+    }
+
+    /**
+     * Stores a freshly generated secret without enabling it. Enrollment is
+     * two-phase so a mistyped scan cannot lock a staff member out: the secret
+     * only becomes active after a confirming code.
+     */
+    public void setTotpSecret(long id, String secret) throws SQLException {
+        String sql = "UPDATE users SET totp_secret = ?, totp_enabled = 0 "
+                + "WHERE id = ?";
+        try (Connection conn = dao.getConnection();
+             PreparedStatement stmt = conn.prepareStatement(sql)) {
+            stmt.setString(1, secret);
+            stmt.setLong(2, id);
+            stmt.executeUpdate();
+        }
+    }
+
+    /** Enables TOTP after a code confirmed the stored secret. */
+    public void enableTotp(long id) throws SQLException {
+        String sql = "UPDATE users SET totp_enabled = 1 "
+                + "WHERE id = ? AND totp_secret IS NOT NULL";
+        try (Connection conn = dao.getConnection();
+             PreparedStatement stmt = conn.prepareStatement(sql)) {
+            stmt.setLong(1, id);
+            stmt.executeUpdate();
+        }
+    }
+
+    /**
+     * Records the accepted 30-second counter. The caller already rejected a
+     * replay (step &lt;= lastUsedStep); this UPDATE is the durable replay
+     * guard so two concurrent requests cannot both accept the same code.
+     */
+    public int updateTotpLastUsedStep(long id, long step) throws SQLException {
+        String sql = "UPDATE users SET totp_last_used_step = ? "
+                + "WHERE id = ? AND (totp_last_used_step IS NULL "
+                + "OR totp_last_used_step < ?)";
+        try (Connection conn = dao.getConnection();
+             PreparedStatement stmt = conn.prepareStatement(sql)) {
+            stmt.setLong(1, step);
+            stmt.setLong(2, id);
+            stmt.setLong(3, step);
+            return stmt.executeUpdate();
+        }
+    }
+
+    /**
+     * The reader's profile (roadmap item 19): the public identity fields plus
+     * the account metadata shown on the profile page. {@code displayName} and
+     * {@code email} are nullable; {@code createdAt}/{@code lastLoginAt} are
+     * nullable because the columns are.
+     */
+    public record Profile(String username, String displayName, String email,
+                          String role, LocalDateTime createdAt,
+                          LocalDateTime lastLoginAt) {
+    }
+
+    /**
+     * Looks up the profile row for {@code id}. The id always comes from the
+     * session (never a request parameter), so this cannot be used to read
+     * another reader's profile.
+     */
+    public Optional<Profile> findProfile(long id) throws SQLException {
+        String sql = "SELECT username, display_name, email, role, created_at, last_login_at "
+                + "FROM users WHERE id = ?";
+        try (Connection conn = dao.getConnection();
+             PreparedStatement stmt = conn.prepareStatement(sql)) {
+            stmt.setLong(1, id);
+            try (ResultSet rs = stmt.executeQuery()) {
+                if (!rs.next()) {
+                    return Optional.empty();
+                }
+                Timestamp created = rs.getTimestamp("created_at");
+                Timestamp lastLogin = rs.getTimestamp("last_login_at");
+                return Optional.of(new Profile(
+                        rs.getString("username"),
+                        rs.getString("display_name"),
+                        rs.getString("email"),
+                        rs.getString("role"),
+                        created == null ? null : created.toLocalDateTime(),
+                        lastLogin == null ? null : lastLogin.toLocalDateTime()));
+            }
+        }
+    }
+
+    /**
+     * Updates the optional display name. A blank value is stored as
+     * {@code NULL} so the home-page greeting falls back to the username.
+     * Length validation ({@code <= 128}) is the servlet's job so it can return
+     * a user-facing error; the column is {@code VARCHAR(128)}.
+     */
+    public void updateDisplayName(long id, String name) throws SQLException {
+        String sql = "UPDATE users SET display_name = ? WHERE id = ?";
+        try (Connection conn = dao.getConnection();
+             PreparedStatement stmt = conn.prepareStatement(sql)) {
+            stmt.setString(1, name == null || name.isBlank() ? null : name.trim());
+            stmt.setLong(2, id);
+            stmt.executeUpdate();
+        }
+    }
+
+    /**
+     * Updates the optional email. A blank value is stored as {@code NULL}
+     * (clearing it). Length ({@code <= 255}) and syntactic validation reuse
+     * {@code RegisterServlet.EMAIL_PATTERN} and are enforced by the servlet.
+     */
+    public void updateEmail(long id, String email) throws SQLException {
+        String sql = "UPDATE users SET email = ? WHERE id = ?";
+        try (Connection conn = dao.getConnection();
+             PreparedStatement stmt = conn.prepareStatement(sql)) {
+            stmt.setString(1, email == null || email.isBlank() ? null : email.trim());
+            stmt.setLong(2, id);
+            stmt.executeUpdate();
         }
     }
 

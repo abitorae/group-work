@@ -1,8 +1,10 @@
 package groupwork.auth;
 
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -17,8 +19,10 @@ import jakarta.servlet.http.HttpSession;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 
 import groupwork.db.UserDAO;
+import groupwork.security.SessionAgeFilter;
 
 /**
  * Mockito-based unit tests for {@link LoginServlet} (audit finding 6). The
@@ -80,6 +84,11 @@ class LoginServletTest {
         verify(preLoginSession).invalidate();
         verify(newSession).setAttribute("user", "alice");
         verify(newSession).setAttribute("user_id", 1L);
+        // Roadmap item 15: the absolute session-age cap needs the login instant.
+        ArgumentCaptor<Object> loginAt = ArgumentCaptor.forClass(Object.class);
+        verify(newSession).setAttribute(eq(SessionAgeFilter.LOGIN_AT_ATTR), loginAt.capture());
+        assertTrue(loginAt.getValue() instanceof Instant,
+                "login_at must be an Instant for SessionAgeFilter");
         verify(users).resetLoginAttempts(1L);
         verify(users, never()).recordLoginFailure(anyLong(), anyInt(), anyInt());
     }

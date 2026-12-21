@@ -27,6 +27,37 @@
         <url-pattern>/*</url-pattern>
     </filter-mapping>
 
+    <!--
+      Roadmap item 15: explicit session hardening.
+        - session-timeout 30 (minutes) bounds an idle session.
+        - tracking-mode COOKIE refuses to accept JSESSIONID from URL rewriting.
+        - http-only true hides the cookie from JavaScript (XSS mitigation).
+        - secure false is intentional for the plain-HTTP dev toolchain: it MUST
+          be flipped at the TLS terminator in production (the same place as the
+          Tomcat CookieProcessor secure flag documented in META-INF/context.xml).
+          web.xml cannot read environment variables, so this cannot be
+          env-driven; the deployment descriptor (or the reverse-proxy layer)
+          is the switch.
+
+      SessionAgeFilter (groupwork.security) adds the absolute cap on top of the
+      idle timeout: authenticated sessions older than SESSION_MAX_AGE_MINUTES
+      (default 480 = 8 h) are invalidated and sent to /index.html?auth=expired.
+    -->
+    <session-config>
+        <session-timeout>30</session-timeout>
+        <cookie-config>
+            <http-only>true</http-only>
+            <secure>false</secure>
+        </cookie-config>
+        <tracking-mode>COOKIE</tracking-mode>
+    </session-config>
+
+    <!-- Roadmap item 12: StaffFilter refuses a non-staff session with 403;
+         this mapping renders the existing error page instead of a bare body. -->
+    <error-page>
+        <error-code>403</error-code>
+        <location>/error.html</location>
+    </error-page>
     <error-page>
         <error-code>404</error-code>
         <location>/error.html</location>

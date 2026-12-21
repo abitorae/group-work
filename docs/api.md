@@ -1,9 +1,12 @@
 # API Reference
 
 Campus Library exposes the HTTP endpoints below, implemented as Jakarta Servlets
-under `src/groupwork/auth/`, `src/groupwork/home/`, and `src/groupwork/security/`.
-Most responses are HTTP 302 redirects back to the HTML pages; there is no JSON
-API. Request bodies are `application/x-www-form-urlencoded`.
+under `src/groupwork/auth/`, `src/groupwork/home/`, `src/groupwork/health/`, and
+`src/groupwork/security/`.
+Most responses are HTTP 302 redirects back to the HTML pages; the only JSON
+responses are the `/healthz` and `/readyz` probes, and `/metrics` is the only
+Prometheus text response. Request bodies are
+`application/x-www-form-urlencoded`.
 
 ## Endpoint summary
 
@@ -22,8 +25,22 @@ API. Request bodies are `application/x-www-form-urlencoded`.
 | GET | `/home.html` | `HomeServlet` (`AuthFilter`-protected) | Render the reader home page. |
 | POST | `/loan` | `LoanServlet` (`AuthFilter`-protected) | Checkout / return / renew / hold / release. |
 | POST | `/event` | `EventServlet` (`AuthFilter`-protected) | RSVP / cancel an RSVP. |
+| GET | `/history` | `HistoryServlet` (`AuthFilter`-protected) | Render the reader's returned-loan history. |
+| GET | `/profile` | `ProfileServlet` (`AuthFilter`-protected) | Render the reader's own profile. |
+| POST | `/profile` | `ProfileServlet` (`AuthFilter`-protected) | Update display name / email. |
+| GET | `/login/totp` | `TotpVerifyServlet` | Render the TOTP challenge for a pending staff login. |
+| POST | `/login/totp` | `TotpVerifyServlet` | Verify a TOTP code and promote the pending session. |
+| GET | `/admin` | `AdminServlet` (`StaffFilter`-protected) | Render one console section (`books`, `events`, `loans`, `audit`). |
+| POST | `/admin` | `AdminServlet` (`StaffFilter`-protected) | `add_book`, `create_event` or `return_loan`. |
+| GET | `/admin/totp` | `TotpEnrollServlet` (`StaffFilter`-protected) | Render TOTP enrollment (secret only while pending). |
+| POST | `/admin/totp` | `TotpEnrollServlet` (`StaffFilter`-protected) | Confirm a code and enable TOTP. |
+| GET | `/notifications` | `NotificationsServlet` (`AuthFilter`-protected) | List unread and recent notifications. |
+| POST | `/notifications` | `NotificationsServlet` (`AuthFilter`-protected) | Mark one or all notifications read. |
 | GET | `/book` | `BookServlet` | Render a book detail page. |
 | GET | `/isbn` | `IsbnServlet` | ISBN exact lookup, redirecting to `/book`. |
+| GET | `/healthz` | `HealthServlet` | Liveness probe: `200 {"status":"UP"}`, no database access. |
+| GET | `/readyz` | `HealthServlet` | Readiness probe: `SELECT 1`; `200` or `503` JSON. |
+| GET | `/metrics` | `MetricsServlet` | Prometheus text exposition (counters, latency histogram, pool/JVM gauges). |
 
 ## POST /login
 
@@ -264,6 +281,87 @@ token; otherwise redirects to `/index.html?auth=required` or
 Capacity `0` means unlimited. A successful RSVP/cancel invalidates the
 home-page events cache so `registered_count` refreshes immediately.
 
+## GET /history
+
+Reading history (roadmap item 18), guarded by `AuthFilter`. Renders the
+reader's returned loans (`loans.returned_at IS NOT NULL`) joined to the
+catalogue title/author, ordered by `returned_at DESC` (then `id DESC` for a
+stable order). The reader id comes from the session, never a parameter.
+
+**Parameters**
+
+| Name   | Required | Notes |
+|--------|----------|-------|
+| `page` | no       | 1-based page number; default `1`. Clamped in `LoanDAO.findReturnedByUserId` to `1..totalPages` exactly like the catalogue search. |
+
+Page size is `CatalogDAO.DEFAULT_PER_PAGE` (20). Each row links its title to
+`/book?id=…` and shows the borrowed/returned dates and a "returned" badge; an
+empty history renders the `history_empty` state. Prev/next links are
+`/history?page=N` and are omitted when there is a single page. The page is
+read-only, so no CSRF token is required.
+
+## GET /profile
+
+Renders the signed-in reader's own profile (roadmap item 19): username,
+display name, email, role, registration time and last sign-in. The reader id
+is read from the session only, so the page cannot be pointed at another
+account. The form carries the session CSRF token.
+
+## POST /profile
+
+Updates the reader's display name and email. Requires a session user and a
+valid CSRF token; otherwise redirects to `/index.html?auth=required` or
+`/profile?error=csrf`.
+
+**Parameters**
+
+| Name           | Required | Notes |
+|----------------|----------|-------|
+| `display_name` | no       | Trimmed; ≤ 128 characters (`users.display_name`). Blank clears the column (stored as `NULL`), so the home greeting falls back to the username. |
+| `email`        | no       | Trimmed; ≤ 255 characters and must match `RegisterServlet.EMAIL_PATTERN` (the same permissive syntactic check as registration). Blank clears the column. |
+| `csrf`         | yes      | Session CSRF token, rendered into `web/profile.html`. |
+
+**Success** — `302 Location: /profile?ok=saved` (`profile_ok`).
+
+**Failure** — `302 Location: /profile?error=<code>`:
+
+| `error` code | Meaning | i18n key |
+|--------------|---------|----------|
+| `name`       | Display name longer than 128 characters. | `profile_err_name` |
+| `email`      | Email longer than 255 characters or syntactically invalid. | `profile_err_email` |
+| `csrf`       | Missing/mismatched CSRF token. | `profile_err_csrf` |
+| `db`         | Database error. | `profile_err_db` |
+
+## GET /notifications
+
+In-app notifications (roadmap item 11), guarded by `AuthFilter`. Renders the
+reader's unread notifications (up to 50) and a recent list (up to 20), newest
+first. Each unread row has a CSRF-protected "mark read" form; the page also
+offers "mark all read". The home page calls
+`NotificationDAO.ensureOverdueNotifications(userId)` once per render, so
+overdue notices appear without a scheduler; the table's dedupe key makes the
+sweep idempotent.
+
+## POST /notifications
+
+Marks notifications read. Requires a session user and a valid CSRF token;
+otherwise redirects to `/index.html?auth=required` or
+`/notifications?error=csrf`.
+
+**Parameters**
+
+| Name              | Required | Notes |
+|-------------------|----------|-------|
+| `action`          | yes      | `read` or `read_all`. |
+| `notification_id` | for `read` | Positive `notifications.id`. Ownership is part of the UPDATE's WHERE clause, so another reader's id is a no-op. |
+| `csrf`            | yes      | Session CSRF token, rendered into `web/notifications.html`. |
+
+**Success** — `302 Location: /notifications?ok=read` or
+`/notifications?ok=read_all`.
+
+**Failure** — `302 Location: /notifications?error=<code>` with `csrf`,
+`invalid` (unknown action or bad id) or `db`.
+
 ## GET /book
 
 Renders a book detail page. No authentication is required to view it; borrow and
@@ -300,23 +398,245 @@ redirects to the book detail page.
 
 **Failure** — `302 Location: /home.html?error=db` on a database error.
 
+## GET /healthz
+
+Liveness probe (roadmap item 13). Answers `200` with
+`{"status":"UP"}` and `Cache-Control: no-store`. It performs **no database
+access**, so a database outage never makes the process look dead and never
+triggers a container restart. Not rate-limited (the rate limiter only applies
+to the credential paths). `pod.yaml` declares this endpoint as the app
+container's `livenessProbe`, and `docker-compose.yml` probes it with `nc`
+(the runtime image has no `curl`).
+
+## GET /readyz
+
+Readiness probe (roadmap item 13). Runs `SELECT 1` through the shared `Dao`
+with a 3-second query timeout:
+
+| Outcome | Status | Body |
+|---------|--------|------|
+| Pool hands out a connection and the query returns `1` | `200` | `{"status":"UP","db":"UP"}` |
+| Pool exhausted / connection refused / query timeout | `503` | `{"status":"DOWN","db":"DOWN"}` |
+
+`Cache-Control: no-store` is set on both outcomes. Not rate-limited. Use this
+endpoint as a Kubernetes/load-balancer readiness probe; `podman kube play`
+drops readiness probes, so `pod.yaml` relies on the app-side `WAIT_FOR_DB=1`
+wait instead.
+
+## GET /metrics
+
+Prometheus text exposition (roadmap item 20), served by `MetricsServlet` with
+`Content-Type: text/plain; version=0.0.4; charset=utf-8` and
+`Cache-Control: no-store`. No metrics library is added; the body is written by
+hand.
+
+**Series**
+
+| Series | Type | Labels / meaning |
+|--------|------|------------------|
+| `http_requests_total` | counter | `route` (bounded bucket), `status` (`1xx`…`5xx`, `other`). |
+| `http_request_duration_seconds_bucket` | histogram | `le` = `0.01`, `0.025`, `0.05`, `0.1`, `0.25`, `0.5`, `1`, `2.5`, `5`, `+Inf`; plus `_count` and `_sum`. |
+| `db_pool_active` | gauge | Connections checked out of the JNDI pool. |
+| `db_pool_idle` | gauge | Idle pooled connections. |
+| `db_pool_waiters` | gauge | Threads waiting for a connection. |
+| `db_pool_max` | gauge | Configured `maxTotal` (25). |
+| `app_uptime_seconds` | gauge | JVM/process uptime. |
+| `jvm_memory_used_bytes{area="heap"}` | gauge | Heap used. |
+| `jvm_memory_max_bytes{area="heap"}` | gauge | Heap max (`-1` when undefined). |
+| `jvm_threads_live_threads` | gauge | Live threads. |
+
+**Route labels are bounded.** `MetricsFilter` uses
+`HttpServletRequest.getServletPath()` reduced to the application's known
+routes, `/assets/*` for the static tree, and `/other` for anything else. The
+full URI, query string and path parameters are never labels, so scanner 404s
+cannot grow cardinality. Requests to `/metrics`, `/healthz` and `/readyz` are
+excluded from the counters so scraping/probing does not dominate them.
+
+**Pool gauges are best-effort.** Tomcat DBCP2 is in Tomcat's `lib/`, not the
+WAR classpath, so the servlet reflects `getNumActive()`, `getNumIdle()`,
+`getNumWaiters()` and `getMaxTotal()` on the looked-up `DataSource`. A missing
+JNDI resource or a non-DBCP pool yields `NaN` for those gauges instead of
+failing the scrape.
+
+**Access control.** The endpoint is unauthenticated by default, like the
+probes. Restrict it at the reverse proxy (allow only the Prometheus scraper,
+deny everything else) **or** set `METRICS_TOKEN` on the app: when set, a
+request must send `Authorization: Bearer <token>` (constant-time comparison)
+or it receives `401` with `WWW-Authenticate: Bearer`. The token is never
+logged. Do not expose `/metrics` on the public listener.
+
+Example scrape:
+
+```sh
+curl -s http://localhost:8080/metrics | grep -E 'db_pool_(active|waiters|max)'
+```
+
 ## Page mappings and filters
 
 `CsrfTokenPageServlet` serves GET on `/index.html`, `/register.html`,
 `/reset.html`, and `/reset_confirm.html`, replacing the `<!--CSRF-->` marker
 with a per-session token and setting `Cache-Control: no-store`. These pages do
-not require authentication.
+not require authentication. `HomeServlet`, `BookServlet`, `HistoryServlet`,
+`ProfileServlet`, and `NotificationsServlet` render their templates the same
+way (marker substitution on a fresh string per request).
+
+`AuthFilter` protects `/home.html`, `/loan`, `/event`, `/history`, `/profile`,
+and `/notifications`. `StaffFilter` protects `/admin` and `/admin/*`: a
+signed-in session whose `role` is `staff` or `admin` passes, an unauthenticated
+request is redirected to `/index.html?auth=required`, and any other role gets
+`403` (mapped to `/error.html` in `web.xml`). Every other route above is public.
 
 `web/WEB-INF/web.xml` declares `SecurityHeadersFilter` and `RateLimitFilter`
 on `/*` (web.xml-declared filters run before annotation filters such as
 `AuthFilter`). The rate limiter applies to POST `/login`, `/register`, `/reset`,
 and `/reset/confirm`, answering `429 Too Many Requests` when a client IP's
-bucket is empty.
+bucket is empty. `MetricsFilter` (`@WebFilter("/*")`) records the request
+counters and latency histogram exposed at `/metrics`; it skips `/metrics`,
+`/healthz` and `/readyz`.
+
+`SecurityHeadersFilter` sends the same strict Content-Security-Policy on every
+response (including short-circuited ones):
+
+```
+default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:;
+font-src 'self'; connect-src 'self'; form-action 'self'; base-uri 'none';
+object-src 'none'; frame-ancestors 'none'
+```
+
+`img-src data:` is required for the `data:image/svg+xml` backgrounds in the
+stylesheets. All page scripts live in `web/assets/*.js` (including the
+pre-paint `enter.js` loaded in `<head>`), so no `'unsafe-inline'` is needed;
+`X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, and
+`Referrer-Policy: no-referrer` are kept alongside.
+
+Session hardening (`web.xml` + `SessionAgeFilter`):
+
+- `<session-config>` sets a 30-minute idle timeout, `tracking-mode COOKIE`
+  (no URL rewriting), `http-only true`, and `secure false` — the Secure flag is
+  intentionally off for the plain-HTTP dev toolchain and **must be flipped at
+  the TLS terminator** (it cannot be env-driven in `web.xml`).
+- `SessionAgeFilter` (`@WebFilter("/*")`) enforces an absolute cap on top of
+  the idle timeout. `LoginServlet` stores `login_at` (`Instant`) on successful
+  login; an authenticated session older than `SESSION_MAX_AGE_MINUTES`
+  (default `480` = 8 hours, read once at startup) is invalidated and the
+  request is redirected to `/index.html?auth=expired`
+  (`msg_auth_expired`). Unauthenticated requests pass through; an
+  authenticated session missing `login_at` fails closed (expired).
 
 ## Notes
 
 - The POST servlets set `request.setCharacterEncoding("UTF-8")` before reading
   parameters so non-ASCII usernames are decoded correctly.
 - Error codes are surfaced to the user via the i18n string table in
-  `web/assets/i18n.js`; the mappings live in the page scripts
-  (`web/index.html`, `web/register.html`, `web/home.html`).
+  `web/assets/i18n.js`; the mappings live in the external page scripts
+  (`web/assets/login.js`, `web/assets/register.js`,
+  `web/assets/reset_confirm.js`, and the server-rendered home page).
+
+## POST /login (staff two-factor branch)
+
+Roadmap item 17 changes the success path for privileged accounts. After the
+username/password and lockout checks pass, if the account's `role` is `staff`
+or `admin` **and** `users.totp_enabled = 1`, no authenticated session is
+created. Instead the pre-login session is invalidated, a fresh session carries
+only `pending_2fa_user_id` and `pending_2fa_at`, and the response is
+`302 Location: /login/totp`. A reader, or a staff account without confirmed
+TOTP, still gets the normal `/home.html` redirect with `user`, `user_id`,
+`role` and `login_at` on the session.
+
+## GET /login/totp
+
+Renders `web/totp.html` (CSRF token injected) when a live pending state exists
+(younger than 5 minutes). Without a pending state it redirects to
+`/index.html?auth=required`; an expired one is cleared and redirects to
+`/index.html?auth=expired`; an already-authenticated session goes to
+`/home.html`. The route is rate-limited like the other credential endpoints.
+
+## POST /login/totp
+
+**Parameters**
+
+| Name     | Required | Notes |
+|----------|----------|-------|
+| `code`   | yes      | 6-digit TOTP code from the authenticator app. |
+| `action` | no       | `cancel` clears the pending state and redirects to `/index.html`. |
+| `csrf`   | yes      | Session CSRF token, rendered into `web/totp.html`. |
+
+The code is verified with RFC 6238 HMAC-SHA1, 6 digits, 30-second steps and a
+±1 step window. The matched counter is persisted to
+`users.totp_last_used_step`; a code at or below the stored counter is rejected
+as a replay (the conditional UPDATE also makes two concurrent submissions
+safe). On success the pending session is invalidated and a fresh session gets
+`user`, `user_id`, `role` and `login_at`, then the response is
+`302 Location: /home.html`.
+
+**Failure** — `302 Location: /login/totp?error=<code>`:
+
+| `error` code | Meaning | i18n key |
+|--------------|---------|----------|
+| `1`          | Wrong or malformed code. | `totp_err_code` |
+| `replay`     | Code already used (counter not advanced). | `totp_err_replay` |
+| `csrf`       | Missing/mismatched CSRF token. | `totp_err_csrf` |
+| `db`         | Database error. | `totp_err_db` |
+
+An expired pending state redirects to `/index.html?auth=expired`
+(`msg_auth_expired`). Codes and secrets are never logged.
+
+## GET /admin
+
+Staff console (roadmap item 12), guarded by `StaffFilter` and re-checked in the
+servlet. Renders `web/admin.html` for one section:
+
+| `section` | Content |
+|-----------|---------|
+| `books` (default) | The 50 most recent catalogue rows plus the add-book form. |
+| `events` | Upcoming events plus the create-event form. |
+| `loans` | Up to 50 active loans (loan id, reader username, title, due date) plus the staff-return form. |
+| `audit` | The 50 most recent `audit_log` rows. |
+
+Unknown section values fall back to `books`. The page is `Cache-Control:
+no-store` and carries the session CSRF token in every form.
+
+## POST /admin
+
+**Parameters**
+
+| Name      | Required | Notes |
+|-----------|----------|-------|
+| `action`  | yes      | `add_book`, `create_event` or `return_loan`. |
+| `csrf`    | yes      | Session CSRF token. |
+| `title` / `author` / `isbn` / `call_number` / `subject` / `edition` / `total_count` | for `add_book` | Title (≤255) and author (≤128) required; ISBN ≤32, call number ≤64, subject ≤128, edition ≤64; copies default 1. `available_count` starts equal to `total_count`. |
+| `title` / `body` / `starts_at` / `capacity` | for `create_event` | Title ≤255 required; body ≤2000; `starts_at` is `yyyy-MM-ddTHH:mm`; capacity 0 means unlimited. |
+| `loan_id` | for `return_loan` | Positive `loans.id`; the return runs the same availability/hold-reservation branch as a reader return. |
+
+Each mutation and its `audit_log` row share one transaction where practical
+(`book.create`, `event.create`, `loan.return`); an audit failure is logged and
+never rolls the business action back. The actor id and role come from the
+session, never from a parameter.
+
+**Success** — `302 Location: /admin?section=<section>&ok=<book|event|returned>`.
+
+**Failure** — `302 Location: /admin?section=<section>&error=<code>` (or
+`/admin?error=csrf` / `/admin?error=invalid`):
+
+| `error` code | Meaning |
+|--------------|---------|
+| `title`, `author`, `isbn`, `call_number`, `subject`, `edition`, `count` | Add-book validation. |
+| `body`, `starts`, `capacity` | Create-event validation. |
+| `dup` | Duplicate ISBN (`uq_books_isbn`). |
+| `not_on_loan` | The loan id is unknown or already returned. |
+| `csrf`, `invalid`, `db` | CSRF failure, unknown action, database error. |
+
+## GET/POST /admin/totp
+
+TOTP enrollment for staff (roadmap item 17), guarded by `StaffFilter`. GET
+renders `web/admin_totp.html`: while `totp_enabled = 0` it shows the
+`otpauth://totp/...` provisioning URI and the Base32 secret generated for this
+session, plus a confirmation form. Once enabled it shows only the enabled
+notice — the stored secret is never rendered again. POST `action=confirm` with
+`code` and `csrf` verifies one code before setting `totp_secret` and
+`totp_enabled = 1`; the audit row is `totp.enroll` (no secret, no code).
+
+**Success** — `302 Location: /admin/totp?ok=enabled`.
+
+**Failure** — `302 Location: /admin/totp?error=<code>` with `code` (wrong
+code), `expired` (no pending secret), `invalid`, `csrf` or `db`.

@@ -1,0 +1,73 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-type="software" data-radius="soft" data-buttons="solid" data-motion>
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+    <title data-i18n="totp_title">两步验证 · 校园图书馆</title>
+    <meta name="site-kind" content="software">
+    <meta name="page-type" content="software">
+    <meta name="theme-color" content="#f3ede0">
+    <link rel="icon" type="image/x-icon" href="/favicon.ico">
+    <link rel="stylesheet" href="/assets/system.css">
+    <link rel="stylesheet" href="/assets/motion.css">
+    <link rel="stylesheet" href="/css/main.css">
+    <script src="/assets/enter.js"></script>
+</head>
+<body>
+<header class="nav">
+    <div class="wrap nav__bar">
+        <a class="skip-link" href="#main" data-i18n="skip">跳到主要内容</a>
+        <a class="nav__logo" href="/index.html">
+            <svg class="brand-mark" viewBox="0 0 32 32" fill="currentColor" aria-hidden="true" focusable="false">
+                <path d="M14.6 7.4C12.2 5.5 8.3 4.6 4 4.9v18.9c4.2-.3 8.1.5 10.6 2.3V7.4Z"></path>
+                <path d="M17.4 7.4C19.8 5.5 23.7 4.6 28 4.9v18.9c-4.2-.3-8.1.5-10.6 2.3V7.4Z"></path>
+                <rect x="3" y="27" width="26" height="1.6" rx=".8"></rect>
+            </svg><span data-i18n="brand">校园图书馆</span>
+        </a>
+        <div class="nav__actions">
+            <span class="nav-label" data-i18n="nav_signed_in">已登录</span>
+            <div class="lang-toggle" role="group" aria-label="语言 / Language" data-i18n-attr="aria-label:lang_group">
+                <button type="button" class="lang-toggle__btn" data-lang-toggle="zh" aria-pressed="true" aria-current="true" lang="zh-CN">中文</button>
+                <button type="button" class="lang-toggle__btn" data-lang-toggle="en" aria-pressed="false" lang="en">EN</button>
+            </div>
+        </div>
+    </div>
+</header>
+
+<main id="main">
+    <section class="hero hero--auth" aria-labelledby="totp-heading">
+        <div class="wrap">
+            <div class="hero-text auth-split">
+                <div class="hero-copy">
+                    <p class="hero-kicker" data-i18n="totp_kicker">校园图书馆 · 馆员安全</p>
+                    <h1 class="hero-title" data-i18n="totp_hero_title">输入验证码</h1>
+                    <p class="hero-lead" data-i18n="totp_hero_lead">请输入验证器应用中的 6 位验证码以完成登录。</p>
+                </div>
+                <div class="auth-card">
+                    <p class="card-kicker" data-i18n="totp_kicker">校园图书馆 · 馆员安全</p>
+                    <h2 id="totp-heading" class="auth-title" data-i18n="totp_hero_title">输入验证码</h2>
+                    <!--TOTP_NOTICE-->
+                    <form method="post" action="/login/totp">
+                        <input type="hidden" name="csrf" value="<!--TOTP_CSRF-->">
+                        <div class="auth-field">
+                            <label for="totp-code" data-i18n="totp_code_label">验证码</label>
+                            <input id="totp-code" name="code" type="text" inputmode="numeric"
+                                   autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" required autofocus>
+                        </div>
+                        <button class="btn btn--primary" type="submit" data-i18n="totp_verify_btn">验证并登录</button>
+                    </form>
+                    <form method="post" action="/login/totp">
+                        <input type="hidden" name="csrf" value="<!--TOTP_CSRF-->">
+                        <input type="hidden" name="action" value="cancel">
+                        <button class="btn btn--secondary" type="submit" data-i18n="totp_cancel_btn">取消</button>
+                    </form>
+                </div>
+            </div>
+        </div>
+    </section>
+</main>
+
+<script type="module" src="/assets/motion.js"></script>
+<script src="/assets/i18n.js"></script>
+</body>
+</html>

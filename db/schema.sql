@@ -223,3 +223,81 @@ CREATE TABLE IF NOT EXISTS event_rsvps (
     CONSTRAINT fk_event_rsvps_user FOREIGN KEY (user_id) REFERENCES users (id),
     CONSTRAINT fk_event_rsvps_event FOREIGN KEY (event_id) REFERENCES events (id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+-- ============================================================================
+-- Wave B: in-app notifications (roadmap item 11).
+-- Additive and idempotent (CREATE TABLE IF NOT EXISTS), appended after the
+-- existing tables, no existing CREATE TABLE is rewritten. One row per
+-- notification. The UNIQUE key uq_notif_dedupe makes producers idempotent: an
+-- overdue sweep or an RSVP/hold hook that runs twice updates the existing row
+-- instead of inserting a duplicate (INSERT ... ON DUPLICATE KEY UPDATE id=id).
+-- kind/channel/ref_* are short opaque codes chosen by NotificationDAO
+-- (overdue | hold_ready | event_rsvp | system, channel defaults to in_app).
+-- read_at NULL means unread, and sent_at stays NULL for in-app delivery and is
+-- the future email-channel stamp.
+-- ============================================================================
+CREATE TABLE IF NOT EXISTS notifications (
+    id         INT UNSIGNED NOT NULL AUTO_INCREMENT,
+    user_id    INT UNSIGNED NOT NULL,
+    kind       VARCHAR(32)  NOT NULL,
+    title      VARCHAR(255) NOT NULL,
+    body       VARCHAR(512) NULL,
+    link_url   VARCHAR(255) NULL,
+    ref_type   VARCHAR(32)  NULL,
+    ref_id     INT UNSIGNED NULL,
+    channel    VARCHAR(16)  NOT NULL DEFAULT 'in_app',
+    read_at    DATETIME     NULL,
+    sent_at    DATETIME     NULL,
+    created_at TIMESTAMP    NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (id),
+    KEY idx_notif_user_unread (user_id, read_at, created_at),
+    UNIQUE KEY uq_notif_dedupe (user_id, kind, ref_type, ref_id),
+    CONSTRAINT fk_notif_user FOREIGN KEY (user_id) REFERENCES users (id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+-- ============================================================================
+-- Wave C: admin/staff console + audit log (roadmap item 12).
+-- Additive and idempotent, appended after the existing tables. No existing
+-- CREATE TABLE is rewritten. The users ALTERs close the pre-audit migration
+-- gap: a volume created before the auth columns existed gets them here, while
+-- a current volume sees a documented no-op (ADD COLUMN IF NOT EXISTS matches
+-- by name). `role` is the natural consumer of the console's role gate.
+-- ============================================================================
+ALTER TABLE users ADD COLUMN IF NOT EXISTS role VARCHAR(32) NOT NULL DEFAULT 'reader';
+ALTER TABLE users ADD COLUMN IF NOT EXISTS email VARCHAR(255) NULL;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS display_name VARCHAR(128) NULL;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS last_login_at DATETIME NULL;
+
+-- Staff-action audit trail. One row per privileged mutation (book.create,
+-- event.create, loan.return, totp.enroll). actor_user_id is the signed-in
+-- staff member (FK keeps the trail valid), actor_role is snapshotted so a
+-- later role change does not rewrite history. details is a short, non-secret
+-- summary (never a password, TOTP secret or code). The two indexes serve the
+-- console's "recent activity" read (created_at DESC) and per-actor lookups.
+CREATE TABLE IF NOT EXISTS audit_log (
+    id            BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+    actor_user_id INT UNSIGNED    NOT NULL,
+    actor_role    VARCHAR(32)     NOT NULL,
+    action        VARCHAR(64)     NOT NULL,
+    target_type   VARCHAR(32)     NULL,
+    target_id     INT UNSIGNED    NULL,
+    details       VARCHAR(1024)   NULL,
+    client_ip     VARCHAR(64)     NULL,
+    created_at    TIMESTAMP       NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (id),
+    KEY idx_audit_actor (actor_user_id, created_at),
+    KEY idx_audit_action (action, created_at),
+    CONSTRAINT fk_audit_user FOREIGN KEY (actor_user_id) REFERENCES users (id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+-- ============================================================================
+-- Wave C: TOTP two-factor for staff (roadmap item 17).
+-- Additive and idempotent. totp_secret holds the Base32 shared secret (NULL
+-- until enrollment), totp_enabled flips to 1 only after the staff member
+-- confirms a code from their authenticator. totp_last_used_step is the last
+-- accepted 30-second counter, so a replayed code inside the +/-1 window is
+-- rejected. No secret is ever written to the audit log or application logs.
+-- ============================================================================
+ALTER TABLE users ADD COLUMN IF NOT EXISTS totp_secret VARCHAR(64) NULL;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS totp_enabled TINYINT NOT NULL DEFAULT 0;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS totp_last_used_step BIGINT NULL;

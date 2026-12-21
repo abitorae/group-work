@@ -16,7 +16,9 @@ import java.io.IOException;
  * Guards the authenticated area (P0 #1).
  *
  * <p>Mapped to the protected routes {@code /home.html}, {@code /loan}
- * (loan checkout/return/renew) and {@code /event} (event RSVP). A request
+ * (loan checkout/return/renew), {@code /event} (event RSVP), {@code /history}
+ * (reading history), {@code /profile} (self-service profile) and
+ * {@code /notifications} (in-app notifications). A request
  * without a session carrying a {@code user} attribute is redirected to the
  * public login page with {@code ?auth=required} so the page can explain why.
  * Public routes — {@code /index.html}, {@code /register.html}, {@code /login},
@@ -25,7 +27,8 @@ import java.io.IOException;
  * <p>Registered via {@code @WebFilter} to match the existing {@code @WebServlet}
  * convention; {@code web.xml} is left with its error-page mappings only.</p>
  */
-@WebFilter(filterName = "AuthFilter", urlPatterns = {"/home.html", "/loan", "/event"})
+@WebFilter(filterName = "AuthFilter", urlPatterns = {
+        "/home.html", "/loan", "/event", "/history", "/profile", "/notifications"})
 public class AuthFilter implements Filter {
 
     @Override
