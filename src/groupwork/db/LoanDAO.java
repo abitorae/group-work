@@ -35,6 +35,30 @@ public final class LoanDAO {
      */
     public static final int RESERVATION_PERIOD_DAYS = 2;
 
+    /**
+     * MariaDB error code for {@code ER_CHECKREAD} (MySQL error 1020).
+     *
+     * <p>With {@code innodb_snapshot_isolation=ON} (the MariaDB 11.8+ default)
+     * a write/write conflict raises this error immediately instead of waiting
+     * on the other transaction's row lock. The failed statement made no
+     * changes, so re-running the whole transaction on a fresh snapshot is safe
+     * and is exactly the recovery the driver would otherwise do for a lock
+     * wait timeout.</p>
+     */
+    static final int ER_CHECKREAD = 1020;
+
+    /** Total attempts (initial try plus retries) for a conflicting write. */
+    static final int MAX_WRITE_ATTEMPTS = 3;
+
+    /** Base backoff between conflicted writes, in milliseconds. */
+    static final long RETRY_BACKOFF_MILLIS = 25L;
+
+    /** Work to run inside one transaction; may throw {@link SQLException}. */
+    @FunctionalInterface
+    private interface WriteOperation<T> {
+        T run() throws SQLException;
+    }
+
     private final Dao dao;
 
     /** Creates a DAO backed by the shared JNDI connection provider. */
@@ -216,6 +240,10 @@ public final class LoanDAO {
      * checkouts, and a loan is never recorded without a copy being reserved.</p>
      */
     public LoanResult checkout(long userId, long bookId) throws SQLException {
+        return withCheckReadRetry(() -> doCheckout(userId, bookId));
+    }
+
+    private LoanResult doCheckout(long userId, long bookId) throws SQLException {
         Connection conn = dao.getConnection();
         boolean prevAuto = conn.getAutoCommit();
         try {
@@ -254,6 +282,10 @@ public final class LoanDAO {
      * capped at {@code total_count} so a double-return can never inflate it.
      */
     public LoanResult returnBook(long userId, long bookId) throws SQLException {
+        return withCheckReadRetry(() -> doReturnBook(userId, bookId));
+    }
+
+    private LoanResult doReturnBook(long userId, long bookId) throws SQLException {
         Connection conn = dao.getConnection();
         boolean prevAuto = conn.getAutoCommit();
         try {
@@ -332,6 +364,10 @@ public final class LoanDAO {
      *         already returned
      */
     public StaffReturnResult returnByLoanId(long loanId, long actorUserId) throws SQLException {
+        return withCheckReadRetry(() -> doReturnByLoanId(loanId));
+    }
+
+    private StaffReturnResult doReturnByLoanId(long loanId) throws SQLException {
         Connection conn = dao.getConnection();
         boolean prevAuto = conn.getAutoCommit();
         try {
@@ -406,6 +442,10 @@ public final class LoanDAO {
      * distinguish "not on loan" from "overdue" from "already renewed".
      */
     public LoanResult renew(long userId, long bookId) throws SQLException {
+        return withCheckReadRetry(() -> doRenew(userId, bookId));
+    }
+
+    private LoanResult doRenew(long userId, long bookId) throws SQLException {
         Connection conn = dao.getConnection();
         boolean prevAuto = conn.getAutoCommit();
         try {
@@ -423,6 +463,41 @@ public final class LoanDAO {
         } finally {
             conn.setAutoCommit(prevAuto);
             conn.close();
+        }
+    }
+
+    /**
+     * Runs {@code operation} and, when MariaDB reports {@link #ER_CHECKREAD},
+     * re-runs it up to {@link #MAX_WRITE_ATTEMPTS} times in total with a short
+     * backoff.
+     *
+     * <p>Under snapshot isolation a concurrent write/write conflict aborts the
+     * statement instead of waiting for the row lock. The transaction is rolled
+     * back by the operation itself, so retrying it on a fresh connection
+     * re-reads a current snapshot. Any other {@link SQLException} is rethrown
+     * immediately — only 1020 is transient in this sense.</p>
+     */
+    private static <T> T withCheckReadRetry(WriteOperation<T> operation) throws SQLException {
+        for (int attempt = 1; ; attempt++) {
+            try {
+                return operation.run();
+            } catch (SQLException e) {
+                if (e.getErrorCode() != ER_CHECKREAD || attempt >= MAX_WRITE_ATTEMPTS) {
+                    throw e;
+                }
+                sleepBeforeRetry(attempt);
+            }
+        }
+    }
+
+    /** Short linear backoff before re-running a conflicted transaction. */
+    private static void sleepBeforeRetry(int attempt) throws SQLException {
+        try {
+            Thread.sleep(RETRY_BACKOFF_MILLIS * attempt);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new SQLException(
+                    "interrupted while retrying a concurrent write", e);
         }
     }
 

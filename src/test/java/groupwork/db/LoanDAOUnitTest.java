@@ -207,6 +207,63 @@ class LoanDAOUnitTest {
         verify(conn, never()).commit();
     }
 
+    /* ---- ER_CHECKREAD retry (MariaDB 11.8+ snapshot isolation) --------- */
+
+    /** A SQLException shaped like MariaDB's ER_CHECKREAD (error 1020). */
+    private static SQLException checkRead() {
+        return new SQLException("checkread", "40001", LoanDAO.ER_CHECKREAD);
+    }
+
+    @Test
+    void checkoutRetriesErCheckReadAndSucceeds() throws SQLException {
+        when(activeStmt.executeQuery()).thenReturn(activeRs);
+        when(activeRs.next()).thenReturn(false);
+        // Two concurrent-write conflicts, then the row lock is free.
+        when(decrementStmt.executeUpdate())
+                .thenThrow(checkRead())
+                .thenThrow(checkRead())
+                .thenReturn(1);
+        when(insertStmt.executeUpdate()).thenReturn(1);
+
+        assertEquals(LoanDAO.LoanResult.SUCCESS, loanDAO.checkout(USER_ID, BOOK_ID));
+
+        verify(decrementStmt, times(3)).executeUpdate();
+        verify(conn, times(2)).rollback();
+        verify(conn, times(1)).commit();
+        verify(insertStmt, times(1)).executeUpdate();
+        verify(dao, times(3)).getConnection();
+    }
+
+    @Test
+    void checkoutGivesUpAfterBoundedErCheckReadRetries() throws SQLException {
+        when(activeStmt.executeQuery()).thenReturn(activeRs);
+        when(activeRs.next()).thenReturn(false);
+        when(decrementStmt.executeUpdate()).thenThrow(checkRead());
+
+        SQLException thrown = assertThrows(SQLException.class,
+                () -> loanDAO.checkout(USER_ID, BOOK_ID));
+
+        assertEquals(LoanDAO.ER_CHECKREAD, thrown.getErrorCode());
+        verify(decrementStmt, times(LoanDAO.MAX_WRITE_ATTEMPTS)).executeUpdate();
+        verify(conn, times(LoanDAO.MAX_WRITE_ATTEMPTS)).rollback();
+        verify(conn, never()).commit();
+        verifyNoInteractions(insertStmt);
+    }
+
+    @Test
+    void checkoutDoesNotRetryOtherSqlErrors() throws SQLException {
+        when(activeStmt.executeQuery()).thenReturn(activeRs);
+        when(activeRs.next()).thenReturn(false);
+        when(decrementStmt.executeUpdate())
+                .thenThrow(new SQLException("lock wait timeout", "HY000", 1205));
+
+        assertThrows(SQLException.class, () -> loanDAO.checkout(USER_ID, BOOK_ID));
+
+        verify(decrementStmt, times(1)).executeUpdate();
+        verify(conn, times(1)).rollback();
+        verify(conn, never()).commit();
+    }
+
     /* ---- return -------------------------------------------------------- */
 
     @Test
