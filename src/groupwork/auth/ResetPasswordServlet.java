@@ -7,7 +7,6 @@ import jakarta.servlet.http.HttpServletResponse;
 
 import java.io.IOException;
 import java.sql.SQLException;
-import java.time.Instant;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -83,10 +82,7 @@ public class ResetPasswordServlet extends HttpServlet {
         }
 
         try {
-            // Look up by hash only; the raw token is never queried or stored.
-            UserDAO.PasswordResetToken row = users.findByTokenHash(ResetToken.hash(token));
-            Instant now = Instant.now();
-            if (row == null || row.isExpired(now) || row.isUsed()) {
+            if (!users.resetPasswordWithToken(ResetToken.hash(token), PasswordPolicy.hash(password))) {
                 // Unknown, expired, and already-used tokens share one response.
                 LOG.warn("reset_confirm_invalid", kv("event", "reset_confirm"),
                         kv("result", "invalid"), kv("client_ip", ClientIp.of(req)));
@@ -94,18 +90,13 @@ public class ResetPasswordServlet extends HttpServlet {
                 return;
             }
 
-            users.updatePassword(row.userId(), PasswordPolicy.hash(password));
-            // Single-use: mark after a successful password write.
-            users.markPasswordResetTokenUsed(row.id());
-
             // Session invalidation note: the repo holds sessions only in
             // Tomcat's per-connection HttpSession, with no user-id index, so
             // there is no server-side list to iterate and invalidate. The
             // password change is enforced on the next login; no central
             // registry exists to do more without adding one.
             LOG.info("reset_confirm_success", kv("event", "reset_confirm"),
-                    kv("result", "ok"), kv("user_id", row.userId()),
-                    kv("client_ip", ClientIp.of(req)));
+                    kv("result", "ok"), kv("client_ip", ClientIp.of(req)));
         } catch (SQLException e) {
             LOG.error("reset_confirm_failed", kv("event", "reset_confirm_failed"),
                     kv("error", e.getMessage()), e);

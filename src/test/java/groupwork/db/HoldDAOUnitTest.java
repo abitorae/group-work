@@ -53,8 +53,10 @@ class HoldDAOUnitTest {
         holdDAO = new HoldDAO(dao);
         lenient().when(dao.getConnection()).thenReturn(conn);
         lenient().when(conn.getAutoCommit()).thenReturn(true);
-        lenient().when(conn.prepareStatement(contains("SELECT 1 FROM books")))
+        lenient().when(conn.prepareStatement(contains("FROM books WHERE id = ? FOR UPDATE")))
                 .thenReturn(bookStmt);
+        when(bookStmt.executeQuery()).thenReturn(bookRs);
+        lenient().when(bookRs.next()).thenReturn(true);
         lenient().when(conn.prepareStatement(contains("SELECT 1 FROM holds")))
                 .thenReturn(holdExistsStmt);
         lenient().when(conn.prepareStatement(contains("SELECT COUNT(*) FROM holds")))
@@ -71,8 +73,6 @@ class HoldDAOUnitTest {
 
     @Test
     void firstHoldGetsPositionOne() throws SQLException {
-        when(bookStmt.executeQuery()).thenReturn(bookRs);
-        when(bookRs.next()).thenReturn(true);
         when(holdExistsStmt.executeQuery()).thenReturn(holdExistsRs);
         when(holdExistsRs.next()).thenReturn(false);
         when(countStmt.executeQuery()).thenReturn(countRs);
@@ -88,8 +88,6 @@ class HoldDAOUnitTest {
 
     @Test
     void secondHoldGetsPositionTwo() throws SQLException {
-        when(bookStmt.executeQuery()).thenReturn(bookRs);
-        when(bookRs.next()).thenReturn(true);
         when(holdExistsStmt.executeQuery()).thenReturn(holdExistsRs);
         when(holdExistsRs.next()).thenReturn(false);
         when(countStmt.executeQuery()).thenReturn(countRs);
@@ -104,8 +102,6 @@ class HoldDAOUnitTest {
 
     @Test
     void duplicateHoldIsRejected() throws SQLException {
-        when(bookStmt.executeQuery()).thenReturn(bookRs);
-        when(bookRs.next()).thenReturn(true);
         when(holdExistsStmt.executeQuery()).thenReturn(holdExistsRs);
         when(holdExistsRs.next()).thenReturn(true);
 
@@ -118,8 +114,6 @@ class HoldDAOUnitTest {
 
     @Test
     void fullQueueIsRejected() throws SQLException {
-        when(bookStmt.executeQuery()).thenReturn(bookRs);
-        when(bookRs.next()).thenReturn(true);
         when(holdExistsStmt.executeQuery()).thenReturn(holdExistsRs);
         when(holdExistsRs.next()).thenReturn(false);
         when(countStmt.executeQuery()).thenReturn(countRs);
@@ -135,7 +129,6 @@ class HoldDAOUnitTest {
 
     @Test
     void unknownBookIsRejected() throws SQLException {
-        when(bookStmt.executeQuery()).thenReturn(bookRs);
         when(bookRs.next()).thenReturn(false);
 
         assertEquals(HoldDAO.HoldResult.BOOK_NOT_FOUND,

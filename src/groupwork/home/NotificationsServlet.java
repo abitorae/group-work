@@ -3,6 +3,7 @@ package groupwork.home;
 import groupwork.auth.ClientIp;
 import groupwork.auth.Csrf;
 import groupwork.db.NotificationDAO;
+import groupwork.time.AppTimeZone;
 
 import jakarta.servlet.ServletException;
 import jakarta.servlet.annotation.WebServlet;
@@ -16,8 +17,6 @@ import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.sql.SQLException;
 import java.time.Instant;
-import java.time.ZoneId;
-import java.time.format.DateTimeFormatter;
 import java.util.List;
 
 import org.slf4j.Logger;
@@ -50,9 +49,6 @@ public class NotificationsServlet extends HttpServlet {
     /** Unread list cap and recent list cap for one page render. */
     static final int UNREAD_LIMIT = 50;
     static final int RECENT_LIMIT = 20;
-
-    private static final DateTimeFormatter MINUTE =
-            DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm").withZone(ZoneId.systemDefault());
 
     private final NotificationDAO notifications;
 
@@ -90,9 +86,11 @@ public class NotificationsServlet extends HttpServlet {
             return;
         }
 
+        int unreadCount;
         List<NotificationDAO.NotificationRecord> unread;
         List<NotificationDAO.NotificationRecord> recent;
         try {
+            unreadCount = notifications.countUnread(userId);
             unread = notifications.findUnreadByUser(userId, UNREAD_LIMIT);
             recent = notifications.findRecentByUser(userId, RECENT_LIMIT);
         } catch (SQLException e) {
@@ -104,7 +102,7 @@ public class NotificationsServlet extends HttpServlet {
         String csrf = Csrf.ensureToken(req);
         String html = template
                 .replace(CSRF, HomeServlet.escape(csrf))
-                .replace(COUNT, Integer.toString(unread.size()))
+                .replace(COUNT, Integer.toString(unreadCount))
                 .replace(UNREAD, renderUnread(unread, csrf))
                 .replace(RECENT, renderRecent(recent))
                 .replace(NOTICE, renderNotice(req.getParameter("ok"), req.getParameter("error")));
@@ -115,7 +113,7 @@ public class NotificationsServlet extends HttpServlet {
         resp.getWriter().write(html);
 
         LOG.info("notifications_render", kv("event", "notifications_render"),
-                kv("user_id", userId), kv("unread", unread.size()),
+                kv("user_id", userId), kv("unread", unreadCount),
                 kv("recent", recent.size()), kv("client_ip", ClientIp.of(req)));
     }
 
@@ -141,11 +139,10 @@ public class NotificationsServlet extends HttpServlet {
         try {
             if ("read".equals(action)) {
                 long id = parseLong(req.getParameter("notification_id"));
-                if (id <= 0) {
+                if (id <= 0 || notifications.markRead(userId, id) == 0) {
                     resp.sendRedirect(req.getContextPath() + "/notifications?error=invalid");
                     return;
                 }
-                notifications.markRead(userId, id);
                 resp.sendRedirect(req.getContextPath() + "/notifications?ok=read");
                 return;
             }
@@ -252,7 +249,7 @@ public class NotificationsServlet extends HttpServlet {
     }
 
     private static String format(Instant instant) {
-        return instant == null ? "" : HomeServlet.escape(MINUTE.format(instant));
+        return instant == null ? "" : HomeServlet.escape(AppTimeZone.format(instant));
     }
 
     /** Maps the one-shot redirect codes to an i18n notice; empty when none. */

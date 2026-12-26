@@ -232,12 +232,8 @@ public final class LoanDAO {
     /**
      * Borrows {@code bookId} for {@code userId} in one transaction.
      *
-     * <p>Ordering is deliberate and race-safe: the active-loan guard is checked
-     * first, then availability is decremented with an atomic conditional UPDATE
-     * ({@code available_count > 0}) and the loan row is inserted only if that
-     * UPDATE affected a row. Because the decrement is a single conditional
-     * statement, {@code available_count} can never go negative under concurrent
-     * checkouts, and a loan is never recorded without a copy being reserved.</p>
+     * <p>Lock the book before the first consistent read. Concurrent borrowers
+     * then see the previous checkout before checking for an active loan.</p>
      */
     public LoanResult checkout(long userId, long bookId) throws SQLException {
         return withCheckReadRetry(() -> doCheckout(userId, bookId));
@@ -248,12 +244,14 @@ public final class LoanDAO {
         boolean prevAuto = conn.getAutoCommit();
         try {
             conn.setAutoCommit(false);
-            if (hasActiveLoan(conn, userId, bookId)) {
+            if (!lockBook(conn, bookId)) {
+                return LoanResult.BOOK_NOT_FOUND;
+            }
+            if (hasActiveLoan(conn, userId, bookId, false)) {
                 return LoanResult.ALREADY_ACTIVE;
             }
             if (decrementAvailable(conn, bookId) == 0) {
-                return bookExists(conn, bookId)
-                        ? LoanResult.NO_AVAILABILITY : LoanResult.BOOK_NOT_FOUND;
+                return LoanResult.NO_AVAILABILITY;
             }
             insertLoan(conn, userId, bookId);
             // Roadmap item 6: if the checking-out reader is the position-1
@@ -290,26 +288,10 @@ public final class LoanDAO {
         boolean prevAuto = conn.getAutoCommit();
         try {
             conn.setAutoCommit(false);
-            if (markReturned(conn, userId, bookId) == 0) {
+            if (!lockBook(conn, bookId) || markReturned(conn, userId, bookId) == 0) {
                 return LoanResult.NOT_ON_LOAN;
             }
-            incrementAvailable(conn, bookId);
-            // Roadmap item 6: reserve the returned copy for the next reader in
-            // the queue. The reservation is a loan with a short due date, so
-            // the copy is taken off the shelf again (availability -1) and the
-            // queue advances. Skipped if that holder already has the book on
-            // loan, which avoids a duplicate active loan.
-            long holder = positionOneHolder(conn, bookId);
-            if (holder >= 0 && !hasActiveLoan(conn, holder, bookId)) {
-                insertReservationLoan(conn, holder, bookId);
-                decrementAvailable(conn, bookId);
-                // Roadmap item 11: tell the holder their reserved copy is
-                // ready. Written on this transaction connection before the
-                // hold row is deleted, so the notification and the reservation
-                // commit (or roll back) together.
-                insertHoldReadyNotification(conn, holder, bookId);
-                fulfillPositionOneHold(conn, bookId);
-            }
+            restoreCopy(conn, bookId);
             conn.commit();
             return LoanResult.SUCCESS;
         } catch (SQLException e) {
@@ -353,64 +335,30 @@ public final class LoanDAO {
     }
 
     /**
-     * Staff return by loan id (roadmap item 12): marks the loan returned on
-     * behalf of whichever reader holds it, restores a copy to the shelf, and
-     * runs the same hold-reservation branch as {@link #returnBook}. The whole
-     * operation is one transaction on its own connection; the acting staff id
-     * is not needed for the row (the audit entry records it) but is part of
-     * the signature so call sites stay explicit about "who returned this".
-     *
-     * @return {@link StaffReturnResult#NOT_ON_LOAN} when the id is unknown or
-     *         already returned
-     */
-    public StaffReturnResult returnByLoanId(long loanId, long actorUserId) throws SQLException {
-        return withCheckReadRetry(() -> doReturnByLoanId(loanId));
-    }
-
-    private StaffReturnResult doReturnByLoanId(long loanId) throws SQLException {
-        Connection conn = dao.getConnection();
-        boolean prevAuto = conn.getAutoCommit();
-        try {
-            conn.setAutoCommit(false);
-            StaffReturnResult result = returnByLoanId(conn, loanId);
-            if (result == StaffReturnResult.SUCCESS) {
-                conn.commit();
-            } else {
-                conn.rollback();
-            }
-            return result;
-        } catch (SQLException e) {
-            conn.rollback();
-            throw e;
-        } finally {
-            conn.setAutoCommit(prevAuto);
-            conn.close();
-        }
-    }
-
-    /**
      * Staff return on the caller's transaction connection, so the console can
      * commit the return and its audit entry together. Only the row marked
      * returned here performs the availability increment and hold reservation,
      * so a concurrent double-return cannot inflate {@code available_count}.
      */
     public StaffReturnResult returnByLoanId(Connection conn, long loanId) throws SQLException {
-        if (markReturnedById(conn, loanId) == 0) {
-            return StaffReturnResult.NOT_ON_LOAN;
-        }
         long bookId = findBookIdByLoan(conn, loanId);
-        if (bookId < 0) {
+        if (bookId < 0 || !lockBook(conn, bookId) || markReturnedById(conn, loanId) == 0) {
             return StaffReturnResult.NOT_ON_LOAN;
         }
+        restoreCopy(conn, bookId);
+        return StaffReturnResult.SUCCESS;
+    }
+
+    /** A staff lookup can predate the book lock, so use current reads for fulfillment. */
+    private void restoreCopy(Connection conn, long bookId) throws SQLException {
         incrementAvailable(conn, bookId);
         long holder = positionOneHolder(conn, bookId);
-        if (holder >= 0 && !hasActiveLoan(conn, holder, bookId)) {
+        if (holder >= 0 && !hasActiveLoan(conn, holder, bookId, true)) {
             insertReservationLoan(conn, holder, bookId);
             decrementAvailable(conn, bookId);
             insertHoldReadyNotification(conn, holder, bookId);
             fulfillPositionOneHold(conn, bookId);
         }
-        return StaffReturnResult.SUCCESS;
     }
 
     /** Marks one loan id returned when it is still active. */
@@ -423,7 +371,7 @@ public final class LoanDAO {
         }
     }
 
-    /** Returns the book id for a loan row (valid after it has been marked returned). */
+    /** Returns the book id for a loan row. */
     private long findBookIdByLoan(Connection conn, long loanId) throws SQLException {
         String sql = "SELECT book_id FROM loans WHERE id = ?";
         try (PreparedStatement stmt = conn.prepareStatement(sql)) {
@@ -501,9 +449,10 @@ public final class LoanDAO {
         }
     }
 
-    private boolean hasActiveLoan(Connection conn, long userId, long bookId) throws SQLException {
+    private boolean hasActiveLoan(Connection conn, long userId, long bookId, boolean forUpdate)
+            throws SQLException {
         String sql = "SELECT 1 FROM loans WHERE user_id = ? AND book_id = ? "
-                + "AND returned_at IS NULL LIMIT 1";
+                + "AND returned_at IS NULL LIMIT 1" + (forUpdate ? " FOR UPDATE" : "");
         try (PreparedStatement stmt = conn.prepareStatement(sql)) {
             stmt.setLong(1, userId);
             stmt.setLong(2, bookId);
@@ -522,8 +471,9 @@ public final class LoanDAO {
         }
     }
 
-    private boolean bookExists(Connection conn, long bookId) throws SQLException {
-        String sql = "SELECT 1 FROM books WHERE id = ? LIMIT 1";
+    /** Serialize loan and queue mutations for one book, even when its queue is empty. */
+    static boolean lockBook(Connection conn, long bookId) throws SQLException {
+        String sql = "SELECT 1 FROM books WHERE id = ? FOR UPDATE";
         try (PreparedStatement stmt = conn.prepareStatement(sql)) {
             stmt.setLong(1, bookId);
             try (ResultSet rs = stmt.executeQuery()) {
@@ -544,7 +494,7 @@ public final class LoanDAO {
 
     private int markReturned(Connection conn, long userId, long bookId) throws SQLException {
         String sql = "UPDATE loans SET returned_at = NOW() "
-                + "WHERE user_id = ? AND book_id = ? AND returned_at IS NULL";
+                + "WHERE user_id = ? AND book_id = ? AND returned_at IS NULL ORDER BY id LIMIT 1";
         try (PreparedStatement stmt = conn.prepareStatement(sql)) {
             stmt.setLong(1, userId);
             stmt.setLong(2, bookId);
@@ -605,7 +555,7 @@ public final class LoanDAO {
      * connection so it composes with the checkout/return transaction.
      */
     private long positionOneHolder(Connection conn, long bookId) throws SQLException {
-        String sql = "SELECT user_id FROM holds WHERE book_id = ? AND position = 1 LIMIT 1";
+        String sql = "SELECT user_id FROM holds WHERE book_id = ? AND position = 1 LIMIT 1 FOR UPDATE";
         try (PreparedStatement stmt = conn.prepareStatement(sql)) {
             stmt.setLong(1, bookId);
             try (ResultSet rs = stmt.executeQuery()) {
@@ -614,18 +564,8 @@ public final class LoanDAO {
         }
     }
 
-    /**
-     * Fulfills the position-1 hold on {@code bookId}: marks it notified,
-     * deletes it, and compacts the queue behind it (FIFO). Returns the holder's
-     * user id, or {@code -1} when there was no position-1 hold. The notified
-     * timestamp is state only — no email/SMS is sent (roadmap item 11 is out of
-     * scope).
-     */
-    private long fulfillPositionOneHold(Connection conn, long bookId) throws SQLException {
-        long holder = positionOneHolder(conn, bookId);
-        if (holder < 0) {
-            return -1L;
-        }
+    /** The caller has checked the head while holding the book lock. */
+    private void fulfillPositionOneHold(Connection conn, long bookId) throws SQLException {
         try (PreparedStatement stmt = conn.prepareStatement(
                 "UPDATE holds SET notified_at = NOW() WHERE book_id = ? AND position = 1")) {
             stmt.setLong(1, bookId);
@@ -636,12 +576,7 @@ public final class LoanDAO {
             stmt.setLong(1, bookId);
             stmt.executeUpdate();
         }
-        try (PreparedStatement stmt = conn.prepareStatement(
-                "UPDATE holds SET position = position - 1 WHERE book_id = ? AND position > 1")) {
-            stmt.setLong(1, bookId);
-            stmt.executeUpdate();
-        }
-        return holder;
+        HoldDAO.compactTail(conn, bookId, 1);
     }
 
     /** Shortens the holder's just-created loan to the reservation window. */
@@ -670,7 +605,7 @@ public final class LoanDAO {
                 + "SELECT ?, 'hold_ready', LEFT(CONCAT('《', b.title, '》预约可取'), 255), "
                 + "NULL, CONCAT('/book?id=', b.id), 'book', b.id "
                 + "FROM books b WHERE b.id = ? "
-                + "ON DUPLICATE KEY UPDATE id = id";
+                + "ON DUPLICATE KEY UPDATE id = notifications.id";
         try (PreparedStatement stmt = conn.prepareStatement(sql)) {
             stmt.setLong(1, holder);
             stmt.setLong(2, bookId);

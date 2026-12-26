@@ -1,10 +1,11 @@
 package groupwork.db;
 
+import groupwork.time.AppTimeZone;
+
 import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
-import java.sql.Timestamp;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -43,7 +44,7 @@ public final class EventDAO {
         SUCCESS, EVENT_NOT_FOUND, FULL, ALREADY_RSVP, NOT_RSVP
     }
 
-    /** An upcoming event/announcement row, with RSVP capacity state. */
+    /** An upcoming event/announcement row in the configured campus zone. */
     public record EventRecord(long id, String title, String body,
                               LocalDateTime startsAt, int capacity,
                               int registeredCount) {
@@ -61,18 +62,18 @@ public final class EventDAO {
     /** Returns upcoming events (starts in the future), soonest first. */
     public List<EventRecord> findUpcoming() throws SQLException {
         String sql = "SELECT id, title, body, starts_at, capacity, registered_count "
-                + "FROM events WHERE starts_at >= NOW() ORDER BY starts_at LIMIT 20";
+                + "FROM events WHERE starts_at > ? ORDER BY starts_at LIMIT 20";
         List<EventRecord> out = new ArrayList<>();
         try (Connection conn = dao.getConnection();
              PreparedStatement stmt = conn.prepareStatement(sql)) {
+            stmt.setObject(1, AppTimeZone.nowLocalDateTime());
             try (ResultSet rs = stmt.executeQuery()) {
                 while (rs.next()) {
-                    Timestamp startsAt = rs.getTimestamp("starts_at");
                     out.add(new EventRecord(
                             rs.getLong("id"),
                             rs.getString("title"),
                             rs.getString("body"),
-                            startsAt == null ? null : startsAt.toLocalDateTime(),
+                            rs.getObject("starts_at", LocalDateTime.class),
                             rs.getInt("capacity"),
                             rs.getInt("registered_count")));
                 }
@@ -103,7 +104,17 @@ public final class EventDAO {
             if (incrementRegistered(conn, eventId) == 0) {
                 return RsvpResult.FULL;
             }
-            insertRsvp(conn, userId, eventId);
+            try {
+                insertRsvp(conn, userId, eventId);
+            } catch (SQLException e) {
+                if (e.getErrorCode() == 1062) {
+                    // A concurrent request won the UNIQUE(user_id, event_id)
+                    // race after the pre-check; roll back this capacity bump.
+                    conn.rollback();
+                    return RsvpResult.ALREADY_RSVP;
+                }
+                throw e;
+            }
             // Roadmap item 11: in-app RSVP confirmation, written in the same
             // transaction as the registration. The notifications dedupe key
             // (user_id, 'event_rsvp', 'event', event_id) makes a retry a no-op.
@@ -169,7 +180,7 @@ public final class EventDAO {
                 java.sql.Statement.RETURN_GENERATED_KEYS)) {
             stmt.setString(1, title);
             stmt.setString(2, body);
-            stmt.setTimestamp(3, Timestamp.valueOf(startsAt));
+            stmt.setObject(3, startsAt);
             stmt.setInt(4, capacity);
             stmt.executeUpdate();
             try (ResultSet keys = stmt.getGeneratedKeys()) {
@@ -195,9 +206,11 @@ public final class EventDAO {
     }
 
     private boolean eventExists(Connection conn, long eventId) throws SQLException {
-        String sql = "SELECT 1 FROM events WHERE id = ? LIMIT 1";
+        // Serialize signups before checking duplicates, including the last seat.
+        String sql = "SELECT 1 FROM events WHERE id = ? AND starts_at > ? FOR UPDATE";
         try (PreparedStatement stmt = conn.prepareStatement(sql)) {
             stmt.setLong(1, eventId);
+            stmt.setObject(2, AppTimeZone.nowLocalDateTime());
             try (ResultSet rs = stmt.executeQuery()) {
                 return rs.next();
             }
@@ -217,9 +230,11 @@ public final class EventDAO {
 
     private int incrementRegistered(Connection conn, long eventId) throws SQLException {
         String sql = "UPDATE events SET registered_count = registered_count + 1 "
-                + "WHERE id = ? AND (capacity = 0 OR registered_count < capacity)";
+                + "WHERE id = ? AND starts_at > ? "
+                + "AND (capacity = 0 OR registered_count < capacity)";
         try (PreparedStatement stmt = conn.prepareStatement(sql)) {
             stmt.setLong(1, eventId);
+            stmt.setObject(2, AppTimeZone.nowLocalDateTime());
             return stmt.executeUpdate();
         }
     }
@@ -241,7 +256,7 @@ public final class EventDAO {
                 + "SELECT ?, 'event_rsvp', LEFT(CONCAT('已报名：', e.title), 255), "
                 + "NULL, '/home.html', 'event', e.id "
                 + "FROM events e WHERE e.id = ? "
-                + "ON DUPLICATE KEY UPDATE id = id";
+                + "ON DUPLICATE KEY UPDATE id = notifications.id";
         try (PreparedStatement stmt = conn.prepareStatement(sql)) {
             stmt.setLong(1, userId);
             stmt.setLong(2, eventId);

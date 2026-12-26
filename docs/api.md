@@ -44,7 +44,10 @@ Prometheus text response. Request bodies are
 
 ## POST /login
 
-Authenticates a reader against the `users` table.
+Authenticates a reader against the `users` table. Five consecutive failures
+lock the account for one minute. Failures during a lock do not extend it;
+the first failure after expiry starts a new count. A completed sign-in
+(after TOTP if required) updates `last_login_at` on a best-effort basis.
 
 **Parameters**
 
@@ -125,29 +128,28 @@ transformation):
 
 ## POST /reset
 
-Starts a password reset. Given a username OR email, issues a
-single-use, 30-minute reset token and delivers the reset link.
+Starts a password reset. Given a username, issues a
+single-use, 30-minute reset token for a matching account.
 
 **Parameters**
 
 | Name         | Required | Notes |
 |--------------|----------|-------|
-| `identifier` | yes      | A username or email; matched against `users.username` OR `users.email`. |
+| `identifier` | yes      | A username; matched only against `users.username`. Email is collected for future delivery but is neither unique nor verified, so it cannot select a reset-token owner. |
 | `csrf`       | yes      | Session CSRF token, server-rendered into `web/reset.html`. |
 
 **Security**
 
 - Only the SHA-256 hash of the token is stored (`password_reset_tokens.token_hash`);
-  the raw token travels only in the reset link.
+  neither the token nor a reset URL is logged or returned.
 - The response is identical whether or not the account exists
   (`/reset.html?sent=1`), so this endpoint cannot enumerate readers. The
   unknown-identifier branch still pays one BCrypt check to equalize timing.
-- **Delivery is config-gated and not implemented as SMTP.** When
-  `MAIL_SMTP_HOST` (env) or `mail.smtp.host` (system property) is unset, the
-  servlet logs the reset URL via structured `kv(...)` logging (dev mode) and
-  returns a generic message. Wiring a real sender behind `MailConfig.smtpHost()`
-  is the only change a deployment needs to actually deliver mail; no mail SDK
-  is added to `pom.xml`.
+- **Delivery is pending.** There is no mail sender or developer link display.
+  Setting an SMTP host alone does not enable delivery. When delivery is added,
+  links must use the configured `PUBLIC_BASE_URL` HTTPS origin, never the
+  request `Host`/`X-Forwarded-*` headers. `sent=1` acknowledges the request,
+  not delivery.
 
 **Success** — `302 Location: /reset.html?sent=1` (generic, always).
 
@@ -156,9 +158,8 @@ identifier) or `db` (database outage).
 
 ## POST /reset/confirm
 
-Completes a password reset. Verifies the token (exists, unexpired, unused),
-applies the same `PasswordPolicy` as register/login, stores the BCrypt hash,
-and marks the token single-use.
+Applies the same `PasswordPolicy` as register/login, then consumes the unused,
+unexpired token and writes the BCrypt hash in one database transaction.
 
 **Parameters**
 
@@ -272,7 +273,7 @@ token; otherwise redirects to `/index.html?auth=required` or
 | `error` code | Meaning |
 |--------------|---------|
 | `rsvp_full` | `capacity` is non-zero and `registered_count` has reached it. |
-| `event_not_found` | The event id does not exist. |
+| `event_not_found` | The event does not exist or has already started. |
 | `already_rsvp` | The reader already registered for this event. |
 | `not_rsvp` | Cancel requested without an existing registration. |
 | `invalid` | Unknown action or invalid `event_id`, or a CSRF failure. |
@@ -335,12 +336,12 @@ valid CSRF token; otherwise redirects to `/index.html?auth=required` or
 ## GET /notifications
 
 In-app notifications (roadmap item 11), guarded by `AuthFilter`. Renders the
-reader's unread notifications (up to 50) and a recent list (up to 20), newest
-first. Each unread row has a CSRF-protected "mark read" form; the page also
-offers "mark all read". The home page calls
-`NotificationDAO.ensureOverdueNotifications(userId)` once per render, so
-overdue notices appear without a scheduler; the table's dedupe key makes the
-sweep idempotent.
+reader's total unread count, up to 50 unread notifications and up to 20 recent
+notifications, newest first. Each unread row has a CSRF-protected "mark read"
+form; the page also offers "mark all read". The home page calls
+`NotificationDAO.ensureOverdueAndCountUnread(userId)` once per render. The
+idempotent overdue sweep and unread count share one connection. Public
+catalogue facets and the upcoming list are cached for up to 90 seconds.
 
 ## POST /notifications
 
@@ -360,7 +361,7 @@ otherwise redirects to `/index.html?auth=required` or
 `/notifications?ok=read_all`.
 
 **Failure** — `302 Location: /notifications?error=<code>` with `csrf`,
-`invalid` (unknown action or bad id) or `db`.
+`invalid` (unknown action or no matching unread notification for this reader) or `db`.
 
 ## GET /book
 
@@ -488,9 +489,20 @@ request is redirected to `/index.html?auth=required`, and any other role gets
 
 `web/WEB-INF/web.xml` declares `SecurityHeadersFilter` and `RateLimitFilter`
 on `/*` (web.xml-declared filters run before annotation filters such as
-`AuthFilter`). The rate limiter applies to POST `/login`, `/register`, `/reset`,
-and `/reset/confirm`, answering `429 Too Many Requests` when a client IP's
-bucket is empty. `MetricsFilter` (`@WebFilter("/*")`) records the request
+`AuthFilter`). `/login`, `/login/totp`, `/register`, `/reset` and `/reset/confirm`
+share one per-IP bucket (burst 10, refill 1 request/second). An empty bucket
+returns `429 Too Many Requests`.
+
+By default only the socket address is used. Behind a reverse proxy, set
+`TRUSTED_PROXIES` or `-Dtrusted.proxies` to comma-separated proxy IP literals
+(e.g. `10.0.0.2,10.0.0.3`). The public edge must replace incoming
+`X-Forwarded-For` with the observed client IP and internal proxies must append
+their peer IP. Only a trusted peer enables the right-to-left scan, which stops
+at the first untrusted hop. Limit access to Tomcat to the proxies. With multiple
+JVMs, enforce the same combined per-client limit at the shared edge before load
+balancing: the application's buckets are per process.
+
+`MetricsFilter` (`@WebFilter("/*")`) records the request
 counters and latency histogram exposed at `/metrics`; it skips `/metrics`,
 `/healthz` and `/readyz`.
 
@@ -605,8 +617,15 @@ no-store` and carries the session CSRF token in every form.
 | `action`  | yes      | `add_book`, `create_event` or `return_loan`. |
 | `csrf`    | yes      | Session CSRF token. |
 | `title` / `author` / `isbn` / `call_number` / `subject` / `edition` / `total_count` | for `add_book` | Title (≤255) and author (≤128) required; ISBN ≤32, call number ≤64, subject ≤128, edition ≤64; copies default 1. `available_count` starts equal to `total_count`. |
-| `title` / `body` / `starts_at` / `capacity` | for `create_event` | Title ≤255 required; body ≤2000; `starts_at` is `yyyy-MM-ddTHH:mm`; capacity 0 means unlimited. |
+| `title` / `body` / `starts_at` / `capacity` | for `create_event` | Title ≤255 required; body ≤2000; `starts_at` is a future `yyyy-MM-ddTHH:mm` in `APP_TIME_ZONE` (default `Asia/Shanghai`); capacity 0 means unlimited. |
 | `loan_id` | for `return_loan` | Positive `loans.id`; the return runs the same availability/hold-reservation branch as a reader return. |
+
+Set `APP_TIME_ZONE` to the same IANA zone on every app instance. Event
+`DATETIME` values are campus wall times, not UTC. Choose the zone matching
+existing rows before deploying; changing it reinterprets those rows. Skipped
+or repeated daylight-saving times are rejected. Event comparisons, notification
+times and audit times use the campus zone regardless of JVM or DB defaults.
+A committed `create_event` invalidates the home-page events cache on that instance.
 
 Each mutation and its `audit_log` row share one transaction where practical
 (`book.create`, `event.create`, `loan.return`); an audit failure is logged and

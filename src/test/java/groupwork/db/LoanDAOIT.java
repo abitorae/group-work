@@ -2,6 +2,7 @@ package groupwork.db;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.lang.reflect.Field;
@@ -17,10 +18,9 @@ import java.time.LocalDate;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
-import java.util.concurrent.CountDownLatch;
-import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Callable;
+import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.Executors;
-import java.util.concurrent.Future;
 
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.Assumptions;
@@ -158,33 +158,78 @@ class LoanDAOIT {
         long userA = insertUser("checkout-race-a");
         long userB = insertUser("checkout-race-b");
 
-        CountDownLatch start = new CountDownLatch(1);
-        ExecutorService pool = Executors.newFixedThreadPool(2);
-        try {
-            Future<LoanDAO.LoanResult> a = pool.submit(() -> {
-                start.await();
-                return loanDAO.checkout(userA, bookId);
-            });
-            Future<LoanDAO.LoanResult> b = pool.submit(() -> {
-                start.await();
-                return loanDAO.checkout(userB, bookId);
-            });
-            start.countDown();
-
-            Set<LoanDAO.LoanResult> results = new HashSet<>();
-            results.add(a.get());
-            results.add(b.get());
-
-            assertEquals(Set.of(LoanDAO.LoanResult.SUCCESS,
-                    LoanDAO.LoanResult.NO_AVAILABILITY), results);
-        } finally {
-            pool.shutdownNow();
-        }
+        var results = race(() -> loanDAO.checkout(userA, bookId),
+                () -> loanDAO.checkout(userB, bookId));
+        assertEquals(Set.of(LoanDAO.LoanResult.SUCCESS, LoanDAO.LoanResult.NO_AVAILABILITY),
+                new HashSet<>(results));
 
         // The conditional UPDATE guarantees the counter never goes negative
         // and exactly one loan row is written.
         assertEquals(0, available(bookId));
         assertEquals(1, activeLoanCount(userA) + activeLoanCount(userB));
+    }
+
+    @Test
+    void concurrentCheckoutsByOneReaderTakeOnlyOneCopy() throws Exception {
+        long book = insertBook("two-copies", 2, 2);
+        long reader = insertUser("same-reader");
+        var results = race(() -> loanDAO.checkout(reader, book),
+                () -> loanDAO.checkout(reader, book));
+        assertEquals(Set.of(LoanDAO.LoanResult.SUCCESS, LoanDAO.LoanResult.ALREADY_ACTIVE),
+                new HashSet<>(results));
+        assertEquals(1, activeLoanCount(reader));
+        assertEquals(1, available(book));
+        assertEquals(LoanDAO.LoanResult.SUCCESS, loanDAO.returnBook(reader, book));
+        assertEquals(2, available(book));
+    }
+
+    @Test
+    void legacyDuplicatesReturnOneAtATimeAndSchemaRepairsOnlyExtras() throws Exception {
+        long book = insertBook("legacy", 6, 0);
+        long reader = insertUser("legacy-reader");
+        for (int i = 0; i < 4; i++) {
+            seedActiveLoan(reader, book, LocalDate.now());
+        }
+        assertEquals(LoanDAO.LoanResult.SUCCESS, loanDAO.returnBook(reader, book));
+        assertEquals(3, activeLoanCount(reader));
+        assertEquals(1, available(book));
+        applySchema();
+        applySchema();
+        assertEquals(1, activeLoanCount(reader));
+        assertEquals(3, available(book));
+    }
+
+    @Test
+    void concurrentHoldsAndReleasesKeepOneContiguousQueue() throws Exception {
+        HoldDAO holds = new HoldDAO();
+        long book = insertBook("queue", 1, 1);
+        long a = insertUser("queue-a");
+        long b = insertUser("queue-b");
+        long c = insertUser("queue-c");
+        long d = insertUser("queue-d");
+        var both = List.of(HoldDAO.HoldResult.SUCCESS, HoldDAO.HoldResult.SUCCESS);
+        assertEquals(both, race(() -> holds.placeHold(a, book), () -> holds.placeHold(b, book)));
+        assertEquals(List.of(1, 2), holds.findByBook(book).stream()
+                .map(HoldDAO.HoldRecord::position).toList());
+        try (Connection conn = mariadb.createConnection("");
+             PreparedStatement stmt = conn.prepareStatement(
+                     "INSERT INTO holds (user_id, book_id, position) VALUES (?, ?, 1)")) {
+            stmt.setLong(1, c);
+            stmt.setLong(2, book);
+            assertEquals(1062, assertThrows(SQLException.class, stmt::executeUpdate).getErrorCode());
+        }
+        holds.placeHold(c, book);
+        holds.placeHold(d, book);
+        assertEquals(both, race(() -> holds.releaseHold(a, book), () -> holds.releaseHold(b, book)));
+        assertEquals(List.of(1, 2), holds.findByBook(book).stream()
+                .map(HoldDAO.HoldRecord::position).toList());
+        assertEquals(LoanDAO.LoanResult.SUCCESS, loanDAO.checkout(c, book));
+        var head = holds.findByBook(book).getFirst();
+        assertEquals(d, head.userId());
+        assertEquals(1, head.position());
+        assertEquals(LoanDAO.LoanResult.SUCCESS, loanDAO.returnBook(c, book));
+        assertEquals(1, activeLoanCount(d));
+        assertEquals(0, holds.countByBook(book));
     }
 
     /* ---- return -------------------------------------------------------- */
@@ -202,6 +247,24 @@ class LoanDAOIT {
         assertEquals(2, available(bookId));
         assertEquals(0, activeLoanCount(userId));
         assertTrue(loanDAO.findActiveByUserId(userId).isEmpty());
+    }
+
+    @Test
+    void staffReturnUsesTheCallersTransaction() throws SQLException {
+        long reader = insertUser("staff-return");
+        long book = insertBook("staff-return", 1, 0);
+        long loan = seedActiveLoan(reader, book, LocalDate.now());
+        try (Connection conn = mariadb.createConnection("")) {
+            conn.setAutoCommit(false);
+            assertEquals(LoanDAO.StaffReturnResult.SUCCESS, loanDAO.returnByLoanId(conn, loan));
+            conn.rollback();
+            assertEquals(1, activeLoanCount(reader));
+            assertEquals(0, available(book));
+            assertEquals(LoanDAO.StaffReturnResult.SUCCESS, loanDAO.returnByLoanId(conn, loan));
+            conn.commit();
+        }
+        assertEquals(0, activeLoanCount(reader));
+        assertEquals(1, available(book));
     }
 
     @Test
@@ -273,6 +336,21 @@ class LoanDAOIT {
 
     /* ---- helpers ------------------------------------------------------- */
 
+    private static <T> List<T> race(Callable<T> first, Callable<T> second) throws Exception {
+        var start = new CyclicBarrier(2);
+        try (var pool = Executors.newFixedThreadPool(2)) {
+            var a = pool.submit(() -> {
+                start.await();
+                return first.call();
+            });
+            var b = pool.submit(() -> {
+                start.await();
+                return second.call();
+            });
+            return List.of(a.get(), b.get());
+        }
+    }
+
     private static long insertUser(String username) throws SQLException {
         String sql = "INSERT INTO users (username, password) VALUES (?, ?)";
         try (Connection c = mariadb.createConnection("");
@@ -304,15 +382,19 @@ class LoanDAOIT {
         }
     }
 
-    private static void seedActiveLoan(long userId, long bookId, LocalDate due)
+    private static long seedActiveLoan(long userId, long bookId, LocalDate due)
             throws SQLException {
         String sql = "INSERT INTO loans (user_id, book_id, due_date) VALUES (?, ?, ?)";
         try (Connection c = mariadb.createConnection("");
-             PreparedStatement ps = c.prepareStatement(sql)) {
+             PreparedStatement ps = c.prepareStatement(sql, Statement.RETURN_GENERATED_KEYS)) {
             ps.setLong(1, userId);
             ps.setLong(2, bookId);
             ps.setDate(3, java.sql.Date.valueOf(due));
             ps.executeUpdate();
+            try (ResultSet keys = ps.getGeneratedKeys()) {
+                keys.next();
+                return keys.getLong(1);
+            }
         }
     }
 

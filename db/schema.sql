@@ -33,8 +33,7 @@ CREATE TABLE IF NOT EXISTS users (
 -- No login account is seeded, by design: an earlier version of this file
 -- inserted a well-known "admin" / password pair, so every deployment that ran
 -- it shipped with a publicly documented credential. Create the first account
--- through /register (BCrypt-hashed by the app) or a one-off migration that
--- stores a BCrypt hash, then change it before any non-dev exposure.
+-- through /register, then run db/bootstrap_staff.sql as a database operator.
 -- Rows left as plaintext by older builds still work: LoginServlet accepts them
 -- once and rehashes on first successful login.
 
@@ -71,19 +70,28 @@ CREATE TABLE IF NOT EXISTS loans (
     due_date    DATE         NOT NULL,
     returned_at DATETIME     NULL,
     PRIMARY KEY (id),
-    -- Deliberately no UNIQUE KEY over (user_id, book_id, due_date): due_date is
-    -- mutable, so that key would block legitimate renewals/duplicates while
-    -- still permitting two concurrently active loans for the same pair with
-    -- different dates. "One active loan per user/book" is enforced in
-    -- application SQL with WHERE NOT EXISTS against rows whose returned_at IS
-    -- NULL. idx_loans_user keeps the per-reader lookup fast.
     KEY idx_loans_user (user_id),
     KEY idx_loans_book (book_id),
     CONSTRAINT fk_loans_user FOREIGN KEY (user_id) REFERENCES users (id),
     CONSTRAINT fk_loans_book FOREIGN KEY (book_id) REFERENCES books (id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
--- Events / announcements: upcoming library activities and notices.
+-- Repair legacy double checkouts without changing unrelated shelf counts.
+-- Keep the oldest active loan per reader/book. A multi-table UPDATE changes
+-- each book once, restoring exactly the number of extra active rows closed.
+UPDATE books b
+JOIN (
+    SELECT book_id, COUNT(*) - COUNT(DISTINCT user_id) AS extra
+    FROM loans WHERE returned_at IS NULL GROUP BY book_id HAVING extra > 0
+) d ON d.book_id = b.id
+JOIN loans l ON l.book_id = b.id AND l.returned_at IS NULL
+JOIN loans older ON older.book_id = l.book_id AND older.user_id = l.user_id
+    AND older.id < l.id AND older.returned_at IS NULL
+SET l.returned_at = NOW(), b.available_count = LEAST(b.total_count, b.available_count + d.extra);
+
+-- Events / announcements: upcoming library activities and notices. starts_at is a
+-- campus wall-clock DATETIME. The application interprets datetime-local input and
+-- compares it using APP_TIME_ZONE rather than the JVM/DB default timezone.
 CREATE TABLE IF NOT EXISTS events (
     id         INT UNSIGNED NOT NULL AUTO_INCREMENT,
     title      VARCHAR(255) NOT NULL,
@@ -124,14 +132,14 @@ JOIN books b ON b.title = d.t
 WHERE u.username = 'admin'
   AND NOT EXISTS (SELECT 1 FROM loans l WHERE l.user_id = u.id);
 
--- Demo events / announcements (relative to install time, so a fresh install
--- always has upcoming items). Seeded only while the table is empty.
+-- Anchor demo dates to UTC_DATE, with fixed campus wall times independent
+-- of the database session zone. Seed only while the table is empty.
 INSERT INTO events (title, body, starts_at)
 SELECT s.title, s.body, s.starts_at
 FROM (
-    SELECT '图书馆新书展'            AS title, '本馆新到一批中外文学与科技图书，欢迎到一层大厅阅览。' AS body, DATE_ADD(NOW(), INTERVAL 2 DAY) AS starts_at
-    UNION ALL SELECT '期末备考延长开放时间', '期末周图书馆开放时间延长至 22:30，请合理安排自习。', DATE_ADD(NOW(), INTERVAL 4 DAY)
-    UNION ALL SELECT '读书分享会：科幻之夜', '与读者共读《三体》，分享科幻阅读心得。', DATE_ADD(NOW(), INTERVAL 6 DAY)
+    SELECT '图书馆新书展'            AS title, '本馆新到一批中外文学与科技图书，欢迎到一层大厅阅览。' AS body, TIMESTAMP(UTC_DATE() + INTERVAL 2 DAY, '14:00:00') AS starts_at
+    UNION ALL SELECT '期末备考延长开放时间', '期末周图书馆开放时间延长至 22:30，请合理安排自习。', TIMESTAMP(UTC_DATE() + INTERVAL 4 DAY, '09:00:00')
+    UNION ALL SELECT '读书分享会：科幻之夜', '与读者共读《三体》，分享科幻阅读心得。', TIMESTAMP(UTC_DATE() + INTERVAL 6 DAY, '19:00:00')
 ) s
 WHERE NOT EXISTS (SELECT 1 FROM events);
 
@@ -203,6 +211,13 @@ CREATE TABLE IF NOT EXISTS holds (
     CONSTRAINT fk_holds_user FOREIGN KEY (user_id) REFERENCES users (id),
     CONSTRAINT fk_holds_book FOREIGN KEY (book_id) REFERENCES books (id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+-- Compact pre-existing gaps and break ties by insertion order before indexing.
+UPDATE holds h JOIN (
+    SELECT id, ROW_NUMBER() OVER (PARTITION BY book_id ORDER BY position, id) AS slot FROM holds
+) ranked ON ranked.id = h.id
+SET h.position = ranked.slot WHERE h.position <> ranked.slot;
+ALTER TABLE holds ADD UNIQUE KEY IF NOT EXISTS uq_holds_position (book_id, position);
 
 -- Item 10: event RSVP. One row per reader+event (UNIQUE) so a reader cannot
 -- double-register. `capacity` 0 means unlimited and `registered_count` is kept

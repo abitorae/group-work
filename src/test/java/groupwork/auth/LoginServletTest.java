@@ -90,7 +90,23 @@ class LoginServletTest {
         assertTrue(loginAt.getValue() instanceof Instant,
                 "login_at must be an Instant for SessionAgeFilter");
         verify(users).resetLoginAttempts(1L);
-        verify(users, never()).recordLoginFailure(anyLong(), anyInt(), anyInt());
+        verify(users).updateLastLoginAt(1L);
+        verify(users, never()).recordLoginFailure(anyLong(), anyInt());
+    }
+
+    @Test
+    void pendingTotpDoesNotRecordALogin() throws Exception {
+        when(req.getParameter("username")).thenReturn("alice");
+        when(req.getParameter("password")).thenReturn(PASSWORD);
+        when(users.findByUsername("alice")).thenReturn(
+                new UserDAO.UserRecord(1L, HASH, 0, null, "staff"));
+        when(users.isTotpEnabled(1L)).thenReturn(true);
+        when(req.getSession(true)).thenReturn(mock(HttpSession.class));
+
+        servlet.doPost(req, resp);
+
+        verify(resp).sendRedirect("/login/totp");
+        verify(users, never()).updateLastLoginAt(anyLong());
     }
 
     /* ---- failure path -------------------------------------------------- */
@@ -105,7 +121,7 @@ class LoginServletTest {
         servlet.doPost(req, resp);
 
         verify(resp).sendRedirect("/index.html?error=1&user=alice");
-        verify(users).recordLoginFailure(1L, 5, 5);
+        verify(users).recordLoginFailure(1L, 5);
         verify(users, never()).resetLoginAttempts(anyLong());
     }
 
@@ -124,7 +140,7 @@ class LoginServletTest {
         servlet.doPost(req, resp);
 
         verify(resp).sendRedirect("/index.html?error=1&user=alice");
-        verify(users, never()).recordLoginFailure(anyLong(), anyInt(), anyInt());
+        verify(users, never()).recordLoginFailure(anyLong(), anyInt());
         verify(users, never()).resetLoginAttempts(anyLong());
         verify(preLoginSession, never()).invalidate();
     }
@@ -142,6 +158,22 @@ class LoginServletTest {
 
         verify(resp).sendRedirect("/home.html");
         verify(users).resetLoginAttempts(1L);
+        verify(users).updateLastLoginAt(1L);
+    }
+
+    @Test
+    void lastLoginFailureNeverTurnsAnAuthenticatedUserAway() throws Exception {
+        when(req.getParameter("username")).thenReturn("alice");
+        when(req.getParameter("password")).thenReturn(PASSWORD);
+        when(users.findByUsername("alice")).thenReturn(
+                new UserDAO.UserRecord(1L, HASH, 0, null));
+        when(req.getSession(true)).thenReturn(mock(HttpSession.class));
+        org.mockito.Mockito.doThrow(new SQLException("telemetry down"))
+                .when(users).updateLastLoginAt(1L);
+
+        servlet.doPost(req, resp);
+
+        verify(resp).sendRedirect("/home.html");
     }
 
     /* ---- input normalization ------------------------------------------- */
@@ -176,7 +208,7 @@ class LoginServletTest {
         // and then fails closed with the generic error, indistinguishable from
         // a wrong password.
         verify(resp).sendRedirect("/index.html?error=1&user=ghost");
-        verify(users, never()).recordLoginFailure(anyLong(), anyInt(), anyInt());
+        verify(users, never()).recordLoginFailure(anyLong(), anyInt());
         verify(users, never()).resetLoginAttempts(anyLong());
     }
 
@@ -191,7 +223,7 @@ class LoginServletTest {
         servlet.doPost(req, resp);
 
         verify(resp).sendRedirect("/index.html?error=db&user=alice");
-        verify(users, never()).recordLoginFailure(anyLong(), anyInt(), anyInt());
+        verify(users, never()).recordLoginFailure(anyLong(), anyInt());
     }
 
     /* ---- null credentials --------------------------------------------- */

@@ -90,7 +90,7 @@ class HomeServletBadgeTest {
         lenient().when(loans.findActiveByUserId(USER_ID)).thenReturn(List.of());
         lenient().when(events.findUpcoming()).thenReturn(List.of());
         lenient().when(events.findRsvpEventIds(USER_ID)).thenReturn(Set.of());
-        lenient().when(notifications.countUnread(USER_ID)).thenReturn(0);
+        lenient().when(notifications.ensureOverdueAndCountUnread(USER_ID)).thenReturn(0);
 
         ServletConfig config = mock(ServletConfig.class);
         ServletContext ctx = mock(ServletContext.class);
@@ -101,11 +101,20 @@ class HomeServletBadgeTest {
     }
 
     @Test
+    void onlyPublicFacetsAreReusedAcrossRenders() throws Exception {
+        servlet.doGet(req, resp);
+        servlet.doGet(req, resp);
+
+        verify(catalog).facets();
+        verify(notifications, org.mockito.Mockito.times(2)).ensureOverdueAndCountUnread(USER_ID);
+    }
+
+    @Test
     void greetingPrefersDisplayNameAndBadgeShowsUnreadCount() throws Exception {
         when(users.findProfile(USER_ID)).thenReturn(Optional.of(new UserDAO.Profile(
                 "alice", "Alice Display", "alice@example.com", "reader",
                 LocalDateTime.now(), null)));
-        when(notifications.countUnread(USER_ID)).thenReturn(3);
+        when(notifications.ensureOverdueAndCountUnread(USER_ID)).thenReturn(3);
 
         servlet.doGet(req, resp);
 
@@ -114,8 +123,7 @@ class HomeServletBadgeTest {
         assertFalse(html.contains(">alice<"));
         assertTrue(html.contains("href=\"/notifications\""));
         assertTrue(html.contains("nav-notice__count\">3</span>"));
-        verify(notifications).ensureOverdueNotifications(USER_ID);
-        verify(notifications).countUnread(USER_ID);
+        verify(notifications).ensureOverdueAndCountUnread(USER_ID);
     }
 
     @Test
@@ -129,7 +137,7 @@ class HomeServletBadgeTest {
         assertTrue(html.contains("href=\"/notifications\""));
         assertFalse(html.contains("nav-notice__count"));
         // The overdue sweep still runs; the dedupe key makes it a no-op.
-        verify(notifications).ensureOverdueNotifications(USER_ID);
+        verify(notifications).ensureOverdueAndCountUnread(USER_ID);
     }
 
     @Test
@@ -140,7 +148,7 @@ class HomeServletBadgeTest {
 
         verify(resp).sendRedirect("/index.html?auth=required");
         verifyNoInteractions(notifications, users, catalog, loans, events);
-        verify(notifications, never()).ensureOverdueNotifications(USER_ID);
+        verify(notifications, never()).ensureOverdueAndCountUnread(USER_ID);
     }
 
     /* ---- pure badge rendering ----------------------------------------- */

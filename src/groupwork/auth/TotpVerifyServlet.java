@@ -240,6 +240,7 @@ public class TotpVerifyServlet extends HttpServlet {
                 ? UserDAO.ROLE_READER : role);
         authed.setAttribute(SessionAgeFilter.LOGIN_AT_ATTR, Instant.now());
         Csrf.ensureToken(req);
+        LoginServlet.recordLastLogin(users, userId);
 
         LOG.info("totp_success", kv("event", "totp_success"),
                 kv("username", username), kv("user_id", userId),

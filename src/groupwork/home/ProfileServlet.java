@@ -166,8 +166,7 @@ public class ProfileServlet extends HttpServlet {
         }
 
         try {
-            users.updateDisplayName(userId, displayName);
-            users.updateEmail(userId, email);
+            users.updateProfile(userId, displayName, email);
         } catch (SQLException e) {
             LOG.error("profile_update_failed", kv("event", "profile_update_failed"),
                     kv("user_id", userId), kv("error", e.getMessage()), e);

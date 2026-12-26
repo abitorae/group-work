@@ -7,6 +7,8 @@ import static org.mockito.Mockito.when;
 
 import java.io.PrintWriter;
 import java.io.StringWriter;
+import java.util.Collections;
+import java.util.List;
 
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.http.HttpServletRequest;
@@ -14,6 +16,8 @@ import jakarta.servlet.http.HttpServletResponse;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+
+import groupwork.auth.ClientIp;
 
 /**
  * Unit tests for {@link RateLimitFilter} (audit finding 6). Request, response
@@ -55,5 +59,21 @@ class RateLimitFilterTest {
         verify(chain, times(RateLimitFilter.BURST)).doFilter(req, resp);
         verify(resp).setStatus(429);
         verify(resp).setHeader("Retry-After", "1");
+    }
+
+    @Test
+    void separatesClientsButNotSpoofedPrefixesBehindATrustedProxy() throws Exception {
+        filter = new RateLimitFilter(new ClientIp("10.0.0.1"));
+        when(req.getRemoteAddr()).thenReturn("10.0.0.1");
+        for (int i = 0; i <= RateLimitFilter.BURST; i++) {
+            when(req.getHeaders("X-Forwarded-For")).thenReturn(Collections.enumeration(
+                    List.of("192.0.2." + i + ", " + CLIENT_IP)));
+            filter.doFilter(req, resp, chain);
+        }
+        when(req.getHeaders("X-Forwarded-For")).thenReturn(
+                Collections.enumeration(List.of("203.0.113.8")));
+        filter.doFilter(req, resp, chain);
+        verify(resp).setStatus(429);
+        verify(chain, times(RateLimitFilter.BURST + 1)).doFilter(req, resp);
     }
 }

@@ -6,8 +6,10 @@ import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.ArgumentMatchers.nullable;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.mockStatic;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -32,6 +34,7 @@ import groupwork.db.CatalogDAO;
 import groupwork.db.Dao;
 import groupwork.db.EventDAO;
 import groupwork.db.LoanDAO;
+import groupwork.home.HomeServlet;
 
 /** Staff console (roadmap item 12): role gate, validation, audit recording. */
 class AdminServletTest {
@@ -183,6 +186,23 @@ class AdminServletTest {
                 eq(AdminServlet.ACTION_LOAN_RETURN), eq("loan"), eq(5L),
                 isNull(), nullable(String.class));
         verify(resp).sendRedirect("/admin?section=loans&ok=returned");
+    }
+
+    @Test
+    void createsEventWithUnshiftedCampusInput() throws Exception {
+        when(req.getParameter("action")).thenReturn("create_event");
+        when(req.getParameter("title")).thenReturn("Talk");
+        when(req.getParameter("starts_at")).thenReturn("2099-01-15T12:30");
+
+        try (var home = mockStatic(HomeServlet.class)) {
+            servlet.doPost(req, resp);
+
+            var order = inOrder(events, conn, HomeServlet.class);
+            order.verify(events).createEvent(conn, "Talk", null,
+                    java.time.LocalDateTime.of(2099, 1, 15, 12, 30), 0);
+            order.verify(conn).commit();
+            order.verify(home, HomeServlet::invalidateEventsCache);
+        }
     }
 
     @Test

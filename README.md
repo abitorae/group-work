@@ -23,7 +23,7 @@
 - 阅读历史（`/history`）：由已归还借阅推导，按归还时间倒序、分页展示
 - 个人资料（`/profile`）：自助更新显示名称与邮箱，读者编号只取自会话，仅本人可见
 - 站内通知（`/notifications`）：逾期提醒、预约可取与报名确认，主页导航显示未读角标
-- 邮箱密码重置（`/reset` 与 `/reset/confirm`，单次 30 分钟 token）
+- 按用户名申请密码重置（尚未接入邮件发送）（`/reset` 与 `/reset/confirm`，单次 30 分钟 token）
 - 中英文切换（`web/assets/i18n.js`）、每 IP 限流（`RateLimitFilter`）与安全响应头（`SecurityHeadersFilter`）
 - 登出（`/logout`）
 - 统一错误页（`web/error.html`，由 `web/WEB-INF/web.xml` 映射 404 / 500 / 未捕获异常）
@@ -199,7 +199,22 @@ curl -i -b "$JAR" -c "$JAR" -L \
 docker compose down        # 加 -v 可同时删除 db-data 数据卷
 ```
 
-**数据库凭据**来自 `docker-compose.yml`（及 `Dockerfile.db`）：数据库/用户 `groupwork`，密码 `groupwork_pw`。**schema.sql 不再预置任何登录账号**（旧版本内置的 `admin` / `ChangeMe-Strong-2026!` 已移除，避免部署自带公开已知凭据）；首个账号请通过 `/register` 创建，或由一次性迁移写入 BCrypt 哈希。`docker-compose.yml` 通过 `${VAR}` 从 `.env` 读取数据库/应用密码：先 `cp .env.example .env`（默认值可直接开发），生产环境请修改 `.env` 后不再回填真实密码到版本库。数据库端口映射为宿主机 **3307**（`3307:3306`），本机客户端可连 `localhost:3307`。
+**数据库凭据**来自 `docker-compose.yml`（及 `Dockerfile.db`）：数据库/用户 `groupwork`，密码 `groupwork_pw`。**schema.sql 不再预置任何登录账号**（旧版本内置的 `admin` / `ChangeMe-Strong-2026!` 已移除，避免部署自带公开已知凭据）；首个账号请通过 `/register` 创建，然后用特权脚本 `db/bootstrap_staff.sql`（见下文）一次性提升该账号。后续角色调整使用同样受控且带白名单的 `db/manage_role.sql`；公开注册永远只创建 `reader`。`docker-compose.yml` 通过 `${VAR}` 从 `.env` 读取数据库/应用密码：先 `cp .env.example .env`（默认值可直接开发），生产环境请修改 `.env` 后不再回填真实密码到版本库。数据库端口映射为宿主机 **3307**（`3307:3306`），本机客户端可连 `localhost:3307`。
+
+### 首个馆员账号
+
+核实已注册的用户名及其所有者。在仓库根目录用有权限的账号进入 `mariadb groupwork`，
+替换示例用户名后执行前两行。只有尚无馆员或管理员时，才能将一名读者提升为首个馆员。
+后两行仅用于后续角色调整（`reader`、`staff`、`admin`）。检查是否变更了恰好一行。
+角色保存在会话中，提权后请重新登录，降权时请使旧会话失效。
+
+```sql
+SET @bootstrap_username = 'first_librarian';
+SOURCE db/bootstrap_staff.sql
+
+SET @role_username = 'another_librarian', @new_role = 'staff';
+SOURCE db/manage_role.sql
+```
 
 ## 使用 Podman 运行（kube play）
 
@@ -273,7 +288,7 @@ mvn clean test -DfailIfNoTests=false
 | 2 | 还书流程 | `LoanDAO.returnBook()`（`:136`）、`/loan` 的 `return` 动作、恢复 `available_count` |
 | 3 | 续借 | `LoanDAO.renew()`（`:174`）、`loans.renewed` 列（`db/schema.sql:147`）、未逾期且仅一次守卫 |
 | 4 | 逾期处理 | `LoanRecord.isOverdue()`（`LoanDAO.java:56`）、主页逾期状态、逾期借阅禁止续借 |
-| 5 | 邮箱密码重置 | `ResetPasswordRequestServlet`（`/reset`）、`ResetPasswordServlet`（`/reset/confirm`）、`password_reset_tokens` 表（`db/schema.sql:156`）、`MailConfig`、注册页邮箱字段（`web/register.html:90`） |
+| 5 | 按用户名申请密码重置（尚未接入邮件发送） | `ResetPasswordRequestServlet`（`/reset`）、`ResetPasswordServlet`（`/reset/confirm`）、`password_reset_tokens` 表（`db/schema.sql:156`）、`MailConfig`、注册页邮箱字段（`web/register.html:90`） |
 | 6 | 缺货图书预约/预留 | `HoldDAO.placeHold()`（`:65`）/`releaseHold()`（`:98`）、`holds` 表（`db/schema.sql:193`）、`/loan` 的 `hold` / `release_hold` 动作 |
 | 7 | 图书详情页 | `BookServlet`（`/book`）、`web/book.html`、`CatalogDAO.findById()`（`:154`）/`findRelated()`（`:191`）；仅 `cover_url` 列仍未加入 |
 | 8 | 搜索分页与主题分面 | `CatalogDAO.search(term, genre, author, availableOnly, page, perPage)`（`:93`）、`DEFAULT_PER_PAGE=20`、`facets()`（`:149`）、`CatalogDAOPaginationTest` |

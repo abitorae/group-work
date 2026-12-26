@@ -13,12 +13,13 @@ import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicLong;
 
+import groupwork.auth.ClientIp;
+
 /**
  * Minimal in-memory per-IP token-bucket rate limiter (audit finding #10).
  *
- * <p>Only the credential endpoints {@code /login} and {@code /register} are
- * limited; static assets pass through untouched so the normal page load is
- * never throttled.</p>
+ * <p>Credential endpoints share one bucket per client per JVM. Replicated
+ * deployments also need the aggregate limit at the shared proxy.</p>
  *
  * <p>Sizing for a campus portal: a client may burst up to {@value #BURST}
  * requests, then refills at {@value #REFILL_PER_SEC} token per second. Once the
@@ -46,6 +47,16 @@ public class RateLimitFilter implements Filter {
 
     private final Map<String, Bucket> buckets = new ConcurrentHashMap<>();
 
+    private final ClientIp clientIp;
+
+    public RateLimitFilter() {
+        this(ClientIp.CONFIGURED);
+    }
+
+    RateLimitFilter(ClientIp clientIp) {
+        this.clientIp = clientIp;
+    }
+
     private static final class Bucket {
         final AtomicLong tokens;
         final AtomicLong lastRefillNanos;
@@ -71,8 +82,7 @@ public class RateLimitFilter implements Filter {
             return;
         }
 
-        String remote = req.getRemoteAddr();
-        Bucket bucket = bucketFor(remote == null ? "unknown" : remote);
+        Bucket bucket = bucketFor(clientIp.resolve(req));
         if (tryAcquire(bucket)) {
             chain.doFilter(request, response);
         } else {

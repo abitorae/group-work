@@ -13,7 +13,6 @@ import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
-import java.sql.Timestamp;
 import java.time.Instant;
 import java.util.List;
 
@@ -112,8 +111,8 @@ class NotificationDAOTest {
         when(rs.getLong("ref_id")).thenReturn(99L);
         when(rs.wasNull()).thenReturn(false);
         when(rs.getTimestamp("read_at")).thenReturn(null);
-        when(rs.getTimestamp("created_at")).thenReturn(
-                Timestamp.from(Instant.parse("2026-12-20T10:00:00Z")));
+        when(rs.getLong("created_epoch")).thenReturn(
+                Instant.parse("2026-12-20T10:00:00Z").getEpochSecond());
 
         List<NotificationDAO.NotificationRecord> rows =
                 notificationDAO.findUnreadByUser(USER_ID, 0);
@@ -150,8 +149,6 @@ class NotificationDAOTest {
     void mapKeepsANullRefIdWhenTheColumnWasNull() throws SQLException {
         when(listStmt.executeQuery()).thenReturn(rs);
         when(rs.next()).thenReturn(true, false);
-        when(rs.getString("kind")).thenReturn(null);
-        when(rs.getLong("ref_id")).thenReturn(0L);
         when(rs.wasNull()).thenReturn(true);
 
         List<NotificationDAO.NotificationRecord> rows =
@@ -168,6 +165,7 @@ class NotificationDAOTest {
 
         assertEquals(4, notificationDAO.countUnread(USER_ID));
 
+        verify(conn).prepareStatement(contains("WHERE user_id = ? AND read_at IS NULL"));
         verify(countStmt).setLong(1, USER_ID);
     }
 
@@ -176,7 +174,7 @@ class NotificationDAOTest {
         when(countStmt.executeQuery()).thenReturn(rs);
         when(rs.next()).thenReturn(false);
 
-        assertEquals(0, notificationDAO.countUnread(USER_ID));
+        assertEquals(0, notificationDAO.ensureOverdueAndCountUnread(USER_ID));
     }
 
     /* ---- writes ------------------------------------------------------- */
@@ -215,15 +213,20 @@ class NotificationDAOTest {
 
     @Test
     void ensureOverdueIsOneIdempotentInsertSelect() throws SQLException {
-        notificationDAO.ensureOverdueNotifications(USER_ID);
+        when(countStmt.executeQuery()).thenReturn(rs);
+        notificationDAO.ensureOverdueAndCountUnread(USER_ID);
 
+        verify(dao).getConnection();
+        var order = org.mockito.Mockito.inOrder(overdueStmt, countStmt);
+        order.verify(overdueStmt).executeUpdate();
+        order.verify(countStmt).executeQuery();
         ArgumentCaptor<String> sql = ArgumentCaptor.forClass(String.class);
-        verify(conn).prepareStatement(sql.capture());
-        String text = sql.getValue();
+        verify(conn, org.mockito.Mockito.times(2)).prepareStatement(sql.capture());
+        String text = sql.getAllValues().getFirst();
         assertTrue(text.contains("'overdue'"));
         assertTrue(text.contains("l.returned_at IS NULL"));
         assertTrue(text.contains("l.due_date < CURDATE()"));
-        assertTrue(text.contains("ON DUPLICATE KEY UPDATE id = id"));
+        assertTrue(text.contains("ON DUPLICATE KEY UPDATE id = notifications.id"));
         verify(overdueStmt).setLong(1, USER_ID);
         verify(overdueStmt).executeUpdate();
     }

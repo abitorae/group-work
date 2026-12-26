@@ -127,8 +127,7 @@ class ProfileServletTest {
 
         servlet.doPost(req, resp);
 
-        verify(users).updateDisplayName(USER_ID, "Alice");
-        verify(users).updateEmail(USER_ID, "alice@example.com");
+        verify(users).updateProfile(USER_ID, "Alice", "alice@example.com");
         verify(resp).sendRedirect("/profile?ok=saved");
     }
 
@@ -140,7 +139,7 @@ class ProfileServletTest {
 
         servlet.doPost(req, resp);
 
-        verify(users).updateEmail(USER_ID, "");
+        verify(users).updateProfile(USER_ID, "Alice", "");
         verify(resp).sendRedirect("/profile?ok=saved");
     }
 
@@ -195,7 +194,7 @@ class ProfileServletTest {
         when(req.getParameter("display_name")).thenReturn("Alice");
         when(req.getParameter("email")).thenReturn("alice@example.com");
         org.mockito.Mockito.doThrow(new SQLException("down"))
-                .when(users).updateDisplayName(USER_ID, "Alice");
+                .when(users).updateProfile(USER_ID, "Alice", "alice@example.com");
 
         servlet.doPost(req, resp);
 
@@ -210,8 +209,8 @@ class ProfileServletTest {
         servlet.doPost(req, resp);
 
         verify(resp).sendRedirect("/index.html?auth=required");
-        verify(users, never()).updateDisplayName(
-                org.mockito.ArgumentMatchers.anyLong(), anyString());
+        verify(users, never()).updateProfile(
+                org.mockito.ArgumentMatchers.anyLong(), anyString(), anyString());
     }
 
     /* ---- notice mapping ------------------------------------------------ */

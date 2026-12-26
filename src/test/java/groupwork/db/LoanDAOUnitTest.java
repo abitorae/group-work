@@ -84,6 +84,8 @@ class LoanDAOUnitTest {
                 .thenReturn(decrementStmt);
         lenient().when(conn.prepareStatement(contains("SELECT 1 FROM books")))
                 .thenReturn(existsStmt);
+        lenient().when(existsStmt.executeQuery()).thenReturn(existsRs);
+        lenient().when(existsRs.next()).thenReturn(true);
         lenient().when(conn.prepareStatement(contains("INSERT INTO loans")))
                 .thenReturn(insertStmt);
         lenient().when(conn.prepareStatement(contains("UPDATE loans SET returned_at")))
@@ -128,6 +130,10 @@ class LoanDAOUnitTest {
 
         assertEquals(LoanDAO.LoanResult.SUCCESS, loanDAO.checkout(USER_ID, BOOK_ID));
 
+        var order = org.mockito.Mockito.inOrder(conn, existsStmt, activeStmt);
+        order.verify(conn).prepareStatement(contains("FROM books WHERE id = ? FOR UPDATE"));
+        order.verify(existsStmt).executeQuery();
+        order.verify(activeStmt).executeQuery();
         verify(decrementStmt).setLong(1, BOOK_ID);
         verify(insertStmt).setLong(1, USER_ID);
         verify(insertStmt).setLong(2, BOOK_ID);
@@ -171,8 +177,6 @@ class LoanDAOUnitTest {
         when(activeStmt.executeQuery()).thenReturn(activeRs);
         when(activeRs.next()).thenReturn(false);
         when(decrementStmt.executeUpdate()).thenReturn(0);
-        when(existsStmt.executeQuery()).thenReturn(existsRs);
-        when(existsRs.next()).thenReturn(true);
 
         assertEquals(LoanDAO.LoanResult.NO_AVAILABILITY,
                 loanDAO.checkout(USER_ID, BOOK_ID));
@@ -182,17 +186,13 @@ class LoanDAOUnitTest {
     }
 
     @Test
-    void checkoutReportsBookNotFoundWhenTheConditionalDecrementMatchesNoRow() throws SQLException {
-        when(activeStmt.executeQuery()).thenReturn(activeRs);
-        when(activeRs.next()).thenReturn(false);
-        when(decrementStmt.executeUpdate()).thenReturn(0);
-        when(existsStmt.executeQuery()).thenReturn(existsRs);
+    void checkoutReportsBookNotFoundBeforeCheckingLoans() throws SQLException {
         when(existsRs.next()).thenReturn(false);
 
         assertEquals(LoanDAO.LoanResult.BOOK_NOT_FOUND,
                 loanDAO.checkout(USER_ID, BOOK_ID));
 
-        verifyNoInteractions(insertStmt);
+        verifyNoInteractions(activeStmt, decrementStmt, insertStmt);
     }
 
     @Test
@@ -472,11 +472,7 @@ class LoanDAOUnitTest {
     void returnInsertsHoldReadyNotificationBeforeDeletingTheHold() throws SQLException {
         when(markReturnedStmt.executeUpdate()).thenReturn(1);
         when(incrementStmt.executeUpdate()).thenReturn(1);
-        // positionOneHolder() is called twice: once to find the holder, once
-        // inside fulfillPositionOneHold(). The same holder is returned both
-        // times.
-        when(holdPositionStmt.executeQuery()).thenReturn(holdPositionRs);
-        when(holdPositionRs.next()).thenReturn(true, true);
+        when(holdPositionRs.next()).thenReturn(true);
         when(holdPositionRs.getLong("user_id")).thenReturn(9L);
         // The holder has no active loan, so the reserved loan is created.
         when(activeStmt.executeQuery()).thenReturn(activeRs);
@@ -502,7 +498,7 @@ class LoanDAOUnitTest {
                 .filter(t -> t.contains("INSERT INTO notifications"))
                 .findFirst().orElseThrow();
         assertTrue(notif.contains("'hold_ready'"));
-        assertTrue(notif.contains("ON DUPLICATE KEY UPDATE id = id"));
+        assertTrue(notif.contains("ON DUPLICATE KEY UPDATE id = notifications.id"));
         verify(notifStmt).setLong(1, 9L);
         verify(notifStmt).setLong(2, BOOK_ID);
         verify(conn).commit();

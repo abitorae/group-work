@@ -127,6 +127,7 @@ class TotpVerifyServletTest {
         verify(authed).setAttribute("role", "staff");
         verify(authed).setAttribute(eq(groupwork.security.SessionAgeFilter.LOGIN_AT_ATTR),
                 org.mockito.ArgumentMatchers.any(Instant.class));
+        verify(users).updateLastLoginAt(USER_ID);
     }
 
     @Test

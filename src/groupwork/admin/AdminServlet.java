@@ -8,6 +8,7 @@ import groupwork.db.Dao;
 import groupwork.db.EventDAO;
 import groupwork.db.LoanDAO;
 import groupwork.home.HomeServlet;
+import groupwork.time.AppTimeZone;
 
 import jakarta.servlet.ServletException;
 import jakarta.servlet.annotation.WebServlet;
@@ -88,10 +89,7 @@ public class AdminServlet extends HttpServlet {
     static final String ACTION_EVENT_CREATE = "event.create";
     static final String ACTION_LOAN_RETURN = "loan.return";
 
-    private static final DateTimeFormatter MINUTE = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm");
     private static final DateTimeFormatter DAY = DateTimeFormatter.ofPattern("yyyy-MM-dd");
-    /** Value shape produced by {@code <input type="datetime-local">}. */
-    private static final DateTimeFormatter LOCAL_INPUT = DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm");
 
     private final Dao dao;
     private final CatalogDAO catalog;
@@ -303,15 +301,17 @@ public class AdminServlet extends HttpServlet {
         }
         LocalDateTime startsAt;
         try {
-            startsAt = LocalDateTime.parse(startsRaw, LOCAL_INPUT);
-        } catch (DateTimeParseException first) {
-            try {
-                // Some browsers include seconds in datetime-local values.
-                startsAt = LocalDateTime.parse(startsRaw);
-            } catch (DateTimeParseException second) {
-                redirect(resp, "events", "starts");
-                return;
-            }
+            // ISO local input permits optional seconds without consulting the JVM zone.
+            startsAt = LocalDateTime.parse(startsRaw);
+        } catch (DateTimeParseException e) {
+            redirect(resp, "events", "starts");
+            return;
+        }
+        // A DATETIME cannot represent a DST gap or distinguish repeated hours.
+        if (AppTimeZone.ZONE.getRules().getValidOffsets(startsAt).size() != 1
+                || !startsAt.isAfter(AppTimeZone.nowLocalDateTime())) {
+            redirect(resp, "events", "starts");
+            return;
         }
         int capacity = parseCount(capacityRaw, 0);
         if (capacity < 0 || capacity > MAX_TOTAL_COUNT) {
@@ -329,6 +329,7 @@ public class AdminServlet extends HttpServlet {
             recordAudit(conn, actorId, actorRole, ACTION_EVENT_CREATE, "event", eventId,
                     "title=" + title, clientIp);
             conn.commit();
+            HomeServlet.invalidateEventsCache();
         } catch (SQLException e) {
             conn.rollback();
             throw e;
@@ -515,7 +516,7 @@ public class AdminServlet extends HttpServlet {
                   .append("<span class=\"event-item__title\">")
                   .append(HomeServlet.escape(e.title())).append("</span>")
                   .append("<span class=\"event-item__meta\">#").append(e.id())
-                  .append(" · ").append(format(e.startsAt()))
+                  .append(" · ").append(AppTimeZone.format(e.startsAt()))
                   .append(" · ").append(e.registeredCount()).append("/")
                   .append(e.capacity() == 0 ? "∞" : Integer.toString(e.capacity()))
                   .append("</span></li>");
@@ -538,6 +539,7 @@ public class AdminServlet extends HttpServlet {
           .append("maxlength=\"").append(MAX_EVENT_BODY).append("\"></textarea></div>")
           .append("<div class=\"auth-field\"><label for=\"admin-event-starts\" ")
           .append("data-i18n=\"admin_event_starts\">开始时间</label>")
+          .append(" (").append(HomeServlet.escape(AppTimeZone.ZONE.getId())).append(")")
           .append("<input id=\"admin-event-starts\" name=\"starts_at\" type=\"datetime-local\" ")
           .append("required></div>")
           .append(field("admin_event_capacity", "capacity", "number", 0, false))
@@ -608,7 +610,7 @@ public class AdminServlet extends HttpServlet {
                   .append("<span class=\"loan-item__title\">")
                   .append(HomeServlet.escape(a.action())).append("</span>")
                   .append("<span class=\"loan-item__meta\">")
-                  .append(HomeServlet.escape(format(a.createdAt())))
+                  .append(HomeServlet.escape(AppTimeZone.format(a.createdAt())))
                   .append(" · #").append(a.actorUserId())
                   .append(" (").append(HomeServlet.escape(nullToEmpty(a.actorRole()))).append(")")
                   .append(a.targetType() == null ? ""
@@ -698,17 +700,8 @@ public class AdminServlet extends HttpServlet {
         resp.sendRedirect(url.toString());
     }
 
-    private static String format(LocalDateTime value) {
-        return value == null ? "—" : value.format(MINUTE);
-    }
-
     private static String format(LocalDate value) {
         return value == null ? "—" : value.format(DAY);
-    }
-
-    private static String format(java.time.Instant value) {
-        return value == null ? "—"
-                : LocalDateTime.ofInstant(value, java.time.ZoneId.systemDefault()).format(MINUTE);
     }
 
     private static String nullToEmpty(String value) {

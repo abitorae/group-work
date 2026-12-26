@@ -109,6 +109,8 @@ spec:
         # startup/readiness probes, so this is what actually gates startup here.
         - name: WAIT_FOR_DB
           value: "1"
+        - name: APP_TIME_ZONE
+          value: Asia/Shanghai
         # Roadmap item 20: GET /metrics (Prometheus text) is served on the same
         # hostPort. Restrict it at the reverse proxy, or add
         #   - name: METRICS_TOKEN

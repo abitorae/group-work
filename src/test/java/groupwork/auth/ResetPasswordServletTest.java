@@ -2,7 +2,6 @@ package groupwork.auth;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
@@ -10,7 +9,7 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
-import java.time.Instant;
+import java.sql.SQLException;
 
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
@@ -64,63 +63,50 @@ class ResetPasswordServletTest {
         when(req.getParameter("token")).thenReturn("raw-token");
         when(req.getParameter("password")).thenReturn(PASSWORD);
         when(req.getParameter("confirm_password")).thenReturn(PASSWORD);
-        when(users.findByTokenHash(anyString())).thenReturn(
-                new UserDAO.PasswordResetToken(10L, 42L,
-                        Instant.now().plusSeconds(600), null));
+        when(users.resetPasswordWithToken(anyString(), anyString())).thenReturn(true);
 
         servlet.doPost(req, resp);
 
         ArgumentCaptor<String> hash = ArgumentCaptor.forClass(String.class);
-        verify(users).updatePassword(eq(42L), hash.capture());
+        verify(users).resetPasswordWithToken(eq(ResetToken.hash("raw-token")), hash.capture());
         assertTrue(PasswordPolicy.isBcryptHash(hash.getValue()));
-        verify(users).markPasswordResetTokenUsed(10L);
         verify(resp).sendRedirect("/index.html?reset=1");
     }
 
-    /* ---- expired / used / unknown token -------------------------------- */
-
     @Test
-    void expiredTokenIsRejectedWithoutChangingThePassword() throws Exception {
+    void invalidOrAlreadyConsumedTokenGetsTheSameGenericOutcome() throws Exception {
         when(req.getParameter("token")).thenReturn("raw-token");
         when(req.getParameter("password")).thenReturn(PASSWORD);
         when(req.getParameter("confirm_password")).thenReturn(PASSWORD);
-        when(users.findByTokenHash(anyString())).thenReturn(
-                new UserDAO.PasswordResetToken(10L, 42L,
-                        Instant.now().minusSeconds(60), null));
+        when(users.resetPasswordWithToken(anyString(), anyString())).thenReturn(false);
 
         servlet.doPost(req, resp);
 
         verify(resp).sendRedirect("/reset_confirm.html?error=invalid");
-        verify(users, never()).updatePassword(anyLong(), anyString());
-        verify(users, never()).markPasswordResetTokenUsed(anyLong());
     }
 
     @Test
-    void alreadyUsedTokenIsRejectedWithoutChangingThePassword() throws Exception {
+    void failedResetTransactionReportsDatabaseError() throws Exception {
         when(req.getParameter("token")).thenReturn("raw-token");
         when(req.getParameter("password")).thenReturn(PASSWORD);
         when(req.getParameter("confirm_password")).thenReturn(PASSWORD);
-        when(users.findByTokenHash(anyString())).thenReturn(
-                new UserDAO.PasswordResetToken(10L, 42L,
-                        Instant.now().plusSeconds(600), Instant.now()));
+        when(users.resetPasswordWithToken(anyString(), anyString())).thenThrow(new SQLException());
 
         servlet.doPost(req, resp);
 
-        verify(resp).sendRedirect("/reset_confirm.html?error=invalid");
-        verify(users, never()).updatePassword(anyLong(), anyString());
+        verify(resp).sendRedirect("/reset_confirm.html?error=db");
     }
 
     @Test
-    void unknownTokenIsRejectedWithTheSameGenericOutcome() throws Exception {
-        when(req.getParameter("token")).thenReturn("bogus");
+    void mismatchNeverConsumesToken() throws Exception {
+        when(req.getParameter("token")).thenReturn("raw-token");
         when(req.getParameter("password")).thenReturn(PASSWORD);
-        when(req.getParameter("confirm_password")).thenReturn(PASSWORD);
-        when(users.findByTokenHash(anyString())).thenReturn(null);
+        when(req.getParameter("confirm_password")).thenReturn("other");
 
         servlet.doPost(req, resp);
 
-        verify(resp).sendRedirect("/reset_confirm.html?error=invalid");
-        verify(users, never()).updatePassword(anyLong(), anyString());
+        verify(resp).sendRedirect("/reset_confirm.html?error=match");
+        verify(users, never()).resetPasswordWithToken(anyString(), anyString());
     }
 
     /* ---- password policy ------------------------------------------------- */
@@ -134,8 +120,7 @@ class ResetPasswordServletTest {
         servlet.doPost(req, resp);
 
         verify(resp).sendRedirect("/reset_confirm.html?error=weak");
-        verify(users, never()).findByTokenHash(anyString());
-        verify(users, never()).updatePassword(anyLong(), anyString());
+        verify(users, never()).resetPasswordWithToken(anyString(), anyString());
     }
 
     /* ---- CSRF ----------------------------------------------------------- */
@@ -147,7 +132,7 @@ class ResetPasswordServletTest {
         servlet.doPost(req, resp);
 
         verify(resp).sendRedirect("/reset_confirm.html?error=db");
-        verify(users, never()).findByTokenHash(anyString());
+        verify(users, never()).resetPasswordWithToken(anyString(), anyString());
     }
 
     /* ---- token hashing -------------------------------------------------- */

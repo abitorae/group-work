@@ -23,7 +23,7 @@ paper + library-green theme, serif display type, and a catalogue-card brand mark
 - Reading history (`/history`): returned loans, most recently returned first, paginated
 - Profile page (`/profile`): self-service display name and email; the reader id comes only from the session and the page is self-only
 - In-app notifications (`/notifications`): overdue reminders, hold-ready notices and RSVP confirmations, with an unread badge in the home nav
-- Email password reset (`/reset` and `/reset/confirm`, single-use 30-minute token)
+- Username-based reset (email delivery pending) (`/reset` and `/reset/confirm`, single-use 30-minute token)
 - Bilingual zh/en toggle (`web/assets/i18n.js`), per-IP rate limiting (`RateLimitFilter`), and security response headers (`SecurityHeadersFilter`)
 - Logout (`/logout`)
 - Shared error page (`web/error.html`, mapped in `web/WEB-INF/web.xml` for 404 / 500 / uncaught exceptions)
@@ -206,7 +206,24 @@ Teardown:
 docker compose down        # add -v to also drop the db-data volume
 ```
 
-**Database credentials** come from `docker-compose.yml` (and `Dockerfile.db`): database/user `groupwork`, password `groupwork_pw`. **schema.sql no longer seeds any login account** (the old built-in `admin` / `ChangeMe-Strong-2026!` was removed so no deployment ships a publicly known credential); create the first account via `/register`, or with a one-off migration that writes a BCrypt hash. `docker-compose.yml` reads DB/app passwords from `.env` via `${VAR}` interpolation: run `cp .env.example .env` first (defaults work for dev); override in production and keep real secrets out of version control. The database is published on host port **3307** (`3307:3306`), so a local client can connect to `localhost:3307`.
+**Database credentials** come from `docker-compose.yml` (and `Dockerfile.db`): database/user `groupwork`, password `groupwork_pw`. **schema.sql no longer seeds any login account** (the old built-in `admin` / `ChangeMe-Strong-2026!` was removed so no deployment ships a publicly known credential); create the first account via `/register`, then promote exactly that account once with the privileged `db/bootstrap_staff.sql` script (see below). Later role changes use the equally privileged, allow-listed `db/manage_role.sql` script; public registration always creates `reader`. `docker-compose.yml` reads DB/app passwords from `.env` via `${VAR}` interpolation: run `cp .env.example .env` first (defaults work for dev); override in production and keep real secrets out of version control. The database is published on host port **3307** (`3307:3306`), so a local client can connect to `localhost:3307`.
+
+### First staff account
+
+Verify the registered username and its owner. In a privileged `mariadb groupwork`
+session from the repository root, replace the example names and run the first
+pair once. It only promotes a reader if there is no staff/admin yet. Use the
+second pair for later changes (`reader`, `staff`, `admin`). Check that one row
+changed. Roles are cached in sessions: sign in again after promotion and
+invalidate existing sessions on demotion.
+
+```sql
+SET @bootstrap_username = 'first_librarian';
+SOURCE db/bootstrap_staff.sql
+
+SET @role_username = 'another_librarian', @new_role = 'staff';
+SOURCE db/manage_role.sql
+```
 
 ## Run with Podman (kube play)
 
@@ -280,7 +297,7 @@ Container-based tests require Docker (Testcontainers pulls `mariadb:11`); the pu
 | 2 | Return flow | `LoanDAO.returnBook()` (`:136`), the `/loan` `return` action, restoring `available_count` |
 | 3 | Renewal | `LoanDAO.renew()` (`:174`), the `loans.renewed` column (`db/schema.sql:147`), not-overdue + once-only guard |
 | 4 | Overdue handling | `LoanRecord.isOverdue()` (`LoanDAO.java:56`), overdue state on the home page, renewal blocked when overdue |
-| 5 | Email password reset | `ResetPasswordRequestServlet` (`/reset`), `ResetPasswordServlet` (`/reset/confirm`), `password_reset_tokens` table (`db/schema.sql:156`), `MailConfig`, email field on the registration page (`web/register.html:90`) |
+| 5 | Username-based reset (email delivery pending) | `ResetPasswordRequestServlet` (`/reset`), `ResetPasswordServlet` (`/reset/confirm`), `password_reset_tokens` table (`db/schema.sql:156`), `MailConfig`, email field on the registration page (`web/register.html:90`) |
 | 6 | Holds/reservations for out-of-stock titles | `HoldDAO.placeHold()` (`:65`) / `releaseHold()` (`:98`), `holds` table (`db/schema.sql:193`), `/loan` `hold` / `release_hold` actions |
 | 7 | Book detail page | `BookServlet` (`/book`), `web/book.html`, `CatalogDAO.findById()` (`:154`) / `findRelated()` (`:191`); only the `cover_url` column is still absent |
 | 8 | Search pagination and subject facets | `CatalogDAO.search(term, genre, author, availableOnly, page, perPage)` (`:93`), `DEFAULT_PER_PAGE=20`, `facets()` (`:149`), `CatalogDAOPaginationTest` |

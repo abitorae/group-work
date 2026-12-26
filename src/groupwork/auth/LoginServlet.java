@@ -27,12 +27,6 @@ public class LoginServlet extends HttpServlet {
     /* ---- P0 #3 brute-force lockout ---------------------------------------- */
     /** Consecutive failures that trigger a lockout. */
     private static final int MAX_FAILED_ATTEMPTS = 5;
-    /**
-     * Upper bound on the escalating lockout window. The window grows with the
-     * failure count (1, 2, 4 minutes) and is capped here, so a wrong-password
-     * run cannot lock a known account for a long time (audit #2).
-     */
-    private static final int MAX_LOCKOUT_MINUTES = 5;
 
     /** Data access for the users table; stateless, so one per servlet is fine. */
     private final UserDAO users;
@@ -122,6 +116,7 @@ public class LoginServlet extends HttpServlet {
             session.setAttribute(SessionAgeFilter.LOGIN_AT_ATTR, Instant.now());
             // Fresh CSRF token bound to the new session.
             Csrf.ensureToken(req);
+            recordLastLogin(users, result.userId);
 
             // The session is the authoritative identity; never carry it in a
             // query parameter (the home page renders it from the session).
@@ -309,9 +304,19 @@ public class LoginServlet extends HttpServlet {
      */
     private void recordFailure(long id) {
         try {
-            users.recordLoginFailure(id, MAX_FAILED_ATTEMPTS, MAX_LOCKOUT_MINUTES);
+            users.recordLoginFailure(id, MAX_FAILED_ATTEMPTS);
         } catch (SQLException e) {
             LOG.error("record_login_failure_failed", kv("event", "record_login_failure_failed"),
+                    kv("user_id", id), kv("error", e.getMessage()));
+        }
+    }
+
+    /** Records telemetry after authentication; a write failure never rejects login. */
+    static void recordLastLogin(UserDAO users, long id) {
+        try {
+            users.updateLastLoginAt(id);
+        } catch (SQLException e) {
+            LOG.error("last_login_update_failed", kv("event", "last_login_update_failed"),
                     kv("user_id", id), kv("error", e.getMessage()));
         }
     }

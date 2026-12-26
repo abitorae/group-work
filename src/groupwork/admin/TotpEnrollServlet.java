@@ -199,9 +199,7 @@ public class TotpEnrollServlet extends HttpServlet {
         }
 
         try {
-            users.setTotpSecret(userId, secret);
-            users.enableTotp(userId);
-            users.updateTotpLastUsedStep(userId, matchedStep);
+            users.enrollTotp(userId, secret, matchedStep);
         } catch (SQLException e) {
             LOG.error("totp_enroll_failed", kv("event", "totp_enroll_failed"),
                     kv("user_id", userId), kv("error", e.getMessage()), e);

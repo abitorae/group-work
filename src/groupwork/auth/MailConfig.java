@@ -1,18 +1,9 @@
 package groupwork.auth;
 
-/**
- * Reads the SMTP configuration used to deliver password-reset emails
- * (roadmap item 5).
- *
- * <p>This environment has no mail server, and the project deliberately does
- * not ship a mail SDK. The single knob is {@code mail.smtp.host}, read from the
- * {@code MAIL_SMTP_HOST} environment variable or the {@code mail.smtp.host}
- * system property. When it is unset, {@link ResetPasswordRequestServlet} runs
- * in dev mode: it logs the reset URL with the repo's structured {@code kv(...)}
- * logging instead of sending, so the flow is fully runnable and testable
- * without a mail server. Wiring a real sender behind {@link #smtpHost()} is the
- * only code change a deployment needs to actually deliver mail.</p>
- */
+import java.net.URI;
+import java.net.URISyntaxException;
+
+/** Optional SMTP and public-URL settings for a future mail sender. */
 public final class MailConfig {
 
     private MailConfig() {
@@ -28,5 +19,37 @@ public final class MailConfig {
             host = System.getProperty("mail.smtp.host");
         }
         return host == null ? "" : host.trim();
+    }
+
+    /**
+     * Returns the public origin reserved for reset links. It is deliberately
+     * HTTPS-only and never reads request headers; currently no mailer calls it.
+     */
+    public static String publicBaseUrl() {
+        String raw = System.getenv("PUBLIC_BASE_URL");
+        if (raw == null || raw.isBlank()) {
+            raw = System.getProperty("app.public-base-url");
+        }
+        return validatePublicBaseUrl(raw);
+    }
+
+    static String validatePublicBaseUrl(String raw) {
+        if (raw == null || raw.isBlank()) {
+            throw new IllegalStateException(
+                    "PUBLIC_BASE_URL must be configured as an absolute HTTPS origin");
+        }
+        try {
+            URI uri = new URI(raw.trim());
+            if (!"https".equalsIgnoreCase(uri.getScheme())
+                    || uri.getHost() == null || uri.getUserInfo() != null
+                    || !uri.getRawPath().matches("/*") || uri.getQuery() != null
+                    || uri.getFragment() != null || uri.getPort() == 0 || uri.getPort() > 65535) {
+                throw new IllegalStateException(
+                        "PUBLIC_BASE_URL must be an absolute HTTPS origin without path, query or fragment");
+            }
+            return raw.trim().replaceAll("/+$", "");
+        } catch (URISyntaxException e) {
+            throw new IllegalStateException("PUBLIC_BASE_URL is not a valid URL", e);
+        }
     }
 }

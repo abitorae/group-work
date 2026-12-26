@@ -4,7 +4,6 @@ import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
-import java.sql.Timestamp;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
@@ -118,7 +117,7 @@ public final class AuditDAO {
      */
     public List<AuditRecord> findRecent(int limit, int offset) throws SQLException {
         String sql = "SELECT id, actor_user_id, actor_role, action, target_type, "
-                + "target_id, details, client_ip, created_at FROM audit_log "
+                + "target_id, details, client_ip, UNIX_TIMESTAMP(created_at) AS created_epoch FROM audit_log "
                 + "ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?";
         List<AuditRecord> out = new ArrayList<>();
         try (Connection conn = dao.getConnection();
@@ -129,7 +128,7 @@ public final class AuditDAO {
                 while (rs.next()) {
                     long targetId = rs.getLong("target_id");
                     boolean targetNull = rs.wasNull();
-                    Timestamp createdAt = rs.getTimestamp("created_at");
+                    Instant createdAt = Instant.ofEpochSecond(rs.getLong("created_epoch"));
                     out.add(new AuditRecord(
                             rs.getLong("id"),
                             rs.getLong("actor_user_id"),
@@ -139,7 +138,7 @@ public final class AuditDAO {
                             targetNull ? null : targetId,
                             rs.getString("details"),
                             rs.getString("client_ip"),
-                            createdAt == null ? null : createdAt.toInstant()));
+                            createdAt));
                 }
             }
         }

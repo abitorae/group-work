@@ -28,9 +28,8 @@ import org.mockito.junit.jupiter.MockitoExtension;
  *
  * <p>Verifies the exact SQL text and bound parameters of every DAO operation,
  * the {@link UserRecord} lockout predicate, and the {@link UserDAO#recordLoginFailure}
- * lockout math (increment current attempts; the SQL locks once the new count
- * reaches {@code maxAttempts}, with an escalating 1/2/4-minute window capped at
- * the supplied cap).</p>
+ * lockout math (increment attempts unless already locked; lock once the new
+ * count reaches {@code maxAttempts} for a fixed one minute).</p>
  */
 @ExtendWith(MockitoExtension.class)
 class UserDAOUnitTest {
@@ -43,12 +42,10 @@ class UserDAOUnitTest {
     private static final String SQL_RESET =
             "UPDATE users SET failed_attempts = 0, locked_until = NULL WHERE id = ?";
     private static final String SQL_FAIL =
-            "UPDATE users SET failed_attempts = IF(locked_until IS NOT NULL AND locked_until <= NOW(), 1, "
-                    + "failed_attempts + 1), "
+            "UPDATE users SET failed_attempts = IF(locked_until IS NULL, failed_attempts + 1, 1), "
                     + "locked_until = IF(failed_attempts >= ?, "
-                    + "DATE_ADD(NOW(), INTERVAL (CASE failed_attempts - ? "
-                    + "WHEN 0 THEN 1 WHEN 1 THEN 2 WHEN 2 THEN 4 ELSE ? END) MINUTE), NULL) "
-                    + "WHERE id = ?";
+                    + "DATE_ADD(NOW(), INTERVAL 1 MINUTE), NULL) "
+                    + "WHERE id = ? AND (locked_until IS NULL OR locked_until <= NOW())";
 
     @Mock private Dao dao;
     @Mock private Connection connection;
@@ -114,7 +111,7 @@ class UserDAOUnitTest {
     void insertBindsUsernameAndHash() throws SQLException {
         when(connection.prepareStatement(anyString())).thenReturn(statement);
 
-        userDAO.insert("alice", "$2a$10$hash");
+        userDAO.insert("alice", "$2a$10$hash", null);
 
         ArgumentCaptor<String> sql = ArgumentCaptor.forClass(String.class);
         verify(connection).prepareStatement(sql.capture());
@@ -162,15 +159,13 @@ class UserDAOUnitTest {
         when(connection.prepareStatement(anyString())).thenReturn(statement);
 
         // 4 prior failures + 1 = 5, which reaches maxAttempts 5 -> arming the lock.
-        userDAO.recordLoginFailure(42L, 5, 5);
+        userDAO.recordLoginFailure(42L, 5);
 
         ArgumentCaptor<String> sql = ArgumentCaptor.forClass(String.class);
         verify(connection).prepareStatement(sql.capture());
         org.junit.jupiter.api.Assertions.assertEquals(SQL_FAIL, sql.getValue());
         verify(statement).setInt(1, 5);   // max_attempts in the locked_until IF
-        verify(statement).setInt(2, 5);   // offset base for the escalation tier
-        verify(statement).setInt(3, 5);   // lockout cap in minutes
-        verify(statement).setLong(4, 42L);
+        verify(statement).setLong(2, 42L);
         verify(statement).executeUpdate();
     }
 
@@ -178,12 +173,10 @@ class UserDAOUnitTest {
     void recordLoginFailureBelowThresholdStillIncrements() throws SQLException {
         when(connection.prepareStatement(anyString())).thenReturn(statement);
 
-        userDAO.recordLoginFailure(7L, 5, 5);
+        userDAO.recordLoginFailure(7L, 5);
 
         verify(statement).setInt(1, 5);   // max_attempts
-        verify(statement).setInt(2, 5);   // offset base for the escalation tier
-        verify(statement).setInt(3, 5);   // lockout cap in minutes
-        verify(statement).setLong(4, 7L);
+        verify(statement).setLong(2, 7L);
     }
 
     /* ---- UserRecord lockout predicate ---------------------------------- */
@@ -201,6 +194,49 @@ class UserDAOUnitTest {
         assertTrue(locked.isLocked(now));
         assertFalse(expired.isLocked(now));
         assertFalse(never.isLocked(now));
+    }
+
+    @Test
+    void updateLastLoginUsesOneTelemetryWrite() throws SQLException {
+        when(connection.prepareStatement(anyString())).thenReturn(statement);
+
+        userDAO.updateLastLoginAt(42L);
+
+        ArgumentCaptor<String> sql = ArgumentCaptor.forClass(String.class);
+        verify(connection).prepareStatement(sql.capture());
+        org.junit.jupiter.api.Assertions.assertEquals(
+                "UPDATE users SET last_login_at = NOW() WHERE id = ?", sql.getValue());
+        verify(statement).setLong(1, 42L);
+        verify(statement).executeUpdate();
+    }
+
+    @Test
+    void totpEnrollmentWritesSecretEnablementAndReplayStepInOneTransaction() throws SQLException {
+        when(connection.getAutoCommit()).thenReturn(true);
+        when(connection.prepareStatement(anyString())).thenReturn(statement);
+        when(statement.executeUpdate()).thenReturn(1);
+
+        userDAO.enrollTotp(42L, "SECRET", 123L);
+
+        verify(connection).setAutoCommit(false);
+        verify(connection).commit();
+        verify(connection).setAutoCommit(true);
+        verify(statement).setString(1, "SECRET");
+        verify(statement).setLong(2, 123L);
+        verify(statement).setLong(3, 42L);
+        verify(statement).executeUpdate();
+    }
+
+    @Test
+    void enrollTotpRollsBackWhenTheAccountIsAlreadyEnabled() throws SQLException {
+        when(connection.getAutoCommit()).thenReturn(true);
+        when(connection.prepareStatement(anyString())).thenReturn(statement);
+        when(statement.executeUpdate()).thenReturn(0);
+
+        assertThrows(SQLException.class, () -> userDAO.enrollTotp(42L, "SECRET", 123L));
+
+        verify(connection).rollback();
+        verify(connection, org.mockito.Mockito.never()).commit();
     }
 
     /* ---- profile (roadmap item 19) ------------------------------------ */
@@ -243,44 +279,27 @@ class UserDAOUnitTest {
     }
 
     @Test
-    void updateDisplayNameTrimsTheValue() throws SQLException {
+    void updateProfileWritesBothFieldsWithOneStatement() throws SQLException {
         when(connection.prepareStatement(anyString())).thenReturn(statement);
 
-        userDAO.updateDisplayName(42L, "  Alice  ");
+        userDAO.updateProfile(42L, "  Alice  ", "  alice@example.com  ");
 
         ArgumentCaptor<String> sql = ArgumentCaptor.forClass(String.class);
         verify(connection).prepareStatement(sql.capture());
         org.junit.jupiter.api.Assertions.assertEquals(
-                "UPDATE users SET display_name = ? WHERE id = ?", sql.getValue());
+                "UPDATE users SET display_name = ?, email = ? WHERE id = ?", sql.getValue());
         verify(statement).setString(1, "Alice");
-        verify(statement).setLong(2, 42L);
+        verify(statement).setString(2, "alice@example.com");
+        verify(statement).setLong(3, 42L);
         verify(statement).executeUpdate();
     }
 
     @Test
-    void updateDisplayNameStoresNullForBlank() throws SQLException {
+    void blankProfileFieldsClearBothColumns() throws SQLException {
         when(connection.prepareStatement(anyString())).thenReturn(statement);
-
-        userDAO.updateDisplayName(42L, "   ");
-
+        userDAO.updateProfile(42L, " ", "");
         verify(statement).setString(1, null);
-        verify(statement).setLong(2, 42L);
-    }
-
-    @Test
-    void updateEmailTrimsAndClearsBlank() throws SQLException {
-        when(connection.prepareStatement(anyString())).thenReturn(statement);
-
-        userDAO.updateEmail(42L, "  alice@example.com  ");
-        userDAO.updateEmail(42L, "");
-
-        ArgumentCaptor<String> sql = ArgumentCaptor.forClass(String.class);
-        verify(connection, org.mockito.Mockito.times(2)).prepareStatement(sql.capture());
-        org.junit.jupiter.api.Assertions.assertEquals(
-                "UPDATE users SET email = ? WHERE id = ?", sql.getAllValues().get(0));
-        verify(statement).setString(1, "alice@example.com");
-        verify(statement).setString(1, null);
-        verify(statement, org.mockito.Mockito.times(2)).setLong(2, 42L);
-        verify(statement, org.mockito.Mockito.times(2)).executeUpdate();
+        verify(statement).setString(2, null);
+        verify(statement).executeUpdate();
     }
 }

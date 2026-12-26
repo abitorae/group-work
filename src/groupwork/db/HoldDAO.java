@@ -67,7 +67,7 @@ public final class HoldDAO {
         boolean prevAuto = conn.getAutoCommit();
         try {
             conn.setAutoCommit(false);
-            if (!bookExists(conn, bookId)) {
+            if (!LoanDAO.lockBook(conn, bookId)) {
                 return HoldResult.BOOK_NOT_FOUND;
             }
             if (holdExists(conn, userId, bookId)) {
@@ -100,6 +100,9 @@ public final class HoldDAO {
         boolean prevAuto = conn.getAutoCommit();
         try {
             conn.setAutoCommit(false);
+            if (!LoanDAO.lockBook(conn, bookId)) {
+                return HoldResult.NOT_HOLDING;
+            }
             int removedPosition = ownHoldPosition(conn, userId, bookId);
             if (removedPosition <= 0) {
                 return HoldResult.NOT_HOLDING;
@@ -161,16 +164,6 @@ public final class HoldDAO {
         return out;
     }
 
-    private boolean bookExists(Connection conn, long bookId) throws SQLException {
-        String sql = "SELECT 1 FROM books WHERE id = ? LIMIT 1";
-        try (PreparedStatement stmt = conn.prepareStatement(sql)) {
-            stmt.setLong(1, bookId);
-            try (ResultSet rs = stmt.executeQuery()) {
-                return rs.next();
-            }
-        }
-    }
-
     private boolean holdExists(Connection conn, long userId, long bookId) throws SQLException {
         String sql = "SELECT 1 FROM holds WHERE user_id = ? AND book_id = ? LIMIT 1";
         try (PreparedStatement stmt = conn.prepareStatement(sql)) {
@@ -223,10 +216,10 @@ public final class HoldDAO {
         }
     }
 
-    private void compactTail(Connection conn, long bookId, int removedPosition)
+    static void compactTail(Connection conn, long bookId, int removedPosition)
             throws SQLException {
         String sql = "UPDATE holds SET position = position - 1 "
-                + "WHERE book_id = ? AND position > ?";
+                + "WHERE book_id = ? AND position > ? ORDER BY position";
         try (PreparedStatement stmt = conn.prepareStatement(sql)) {
             stmt.setLong(1, bookId);
             stmt.setInt(2, removedPosition);

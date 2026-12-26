@@ -108,6 +108,43 @@ class EventDAOUnitTest {
     }
 
     @Test
+    void rsvpMapsConcurrentDuplicateKeyToAlreadyRsvpAndRollsBackCapacity() throws SQLException {
+        when(eventStmt.executeQuery()).thenReturn(eventRs);
+        when(eventRs.next()).thenReturn(true);
+        when(rsvpExistsStmt.executeQuery()).thenReturn(rsvpExistsRs);
+        when(rsvpExistsRs.next()).thenReturn(false);
+        when(incrementStmt.executeUpdate()).thenReturn(1);
+        SQLException duplicate = new SQLException("duplicate", "23000", 1062);
+        when(insertStmt.executeUpdate()).thenThrow(duplicate);
+
+        assertEquals(EventDAO.RsvpResult.ALREADY_RSVP, eventDAO.rsvp(USER_ID, EVENT_ID));
+
+        verify(conn).rollback();
+        verify(conn, never()).commit();
+    }
+
+    @Test
+    void rsvpEventAndCapacityChecksRequireAFutureStart() throws SQLException {
+        when(eventStmt.executeQuery()).thenReturn(eventRs);
+        when(eventRs.next()).thenReturn(true);
+        when(rsvpExistsStmt.executeQuery()).thenReturn(rsvpExistsRs);
+        when(rsvpExistsRs.next()).thenReturn(false);
+        when(incrementStmt.executeUpdate()).thenReturn(1);
+        when(insertStmt.executeUpdate()).thenReturn(1);
+
+        eventDAO.rsvp(USER_ID, EVENT_ID);
+
+        ArgumentCaptor<String> sql = ArgumentCaptor.forClass(String.class);
+        verify(conn, org.mockito.Mockito.atLeastOnce()).prepareStatement(sql.capture());
+        String event = sql.getAllValues().stream().filter(s -> s.contains("FROM events")).findFirst()
+                .orElseThrow();
+        assertTrue(event.contains("starts_at > ?"));
+        assertTrue(event.contains("FOR UPDATE"));
+        assertTrue(sql.getAllValues().stream().filter(s -> s.contains("registered_count = registered_count + 1"))
+                .findFirst().orElseThrow().contains("starts_at > ?"));
+    }
+
+    @Test
     void rsvpRejectsAFullEventWithoutInserting() throws SQLException {
         when(eventStmt.executeQuery()).thenReturn(eventRs);
         when(eventRs.next()).thenReturn(true);
@@ -185,7 +222,7 @@ class EventDAOUnitTest {
                 .filter(t -> t.contains("INSERT INTO notifications"))
                 .findFirst().orElseThrow();
         assertTrue(notif.contains("'event_rsvp'"));
-        assertTrue(notif.contains("ON DUPLICATE KEY UPDATE id = id"));
+        assertTrue(notif.contains("ON DUPLICATE KEY UPDATE id = notifications.id"));
         verify(notifStmt).setLong(1, USER_ID);
         verify(notifStmt).setLong(2, EVENT_ID);
         verify(conn).commit();

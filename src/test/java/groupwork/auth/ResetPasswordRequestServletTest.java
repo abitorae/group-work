@@ -1,20 +1,28 @@
 package groupwork.auth;
 
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.mockStatic;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import java.util.Arrays;
+
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import jakarta.servlet.http.HttpSession;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.slf4j.LoggerFactory;
 
 import groupwork.db.UserDAO;
 
@@ -49,9 +57,6 @@ class ResetPasswordRequestServletTest {
         when(req.getSession(false)).thenReturn(session);
         when(req.getParameter(Csrf.PARAM)).thenReturn(CSRF_TOKEN);
         when(req.getContextPath()).thenReturn("");
-        when(req.getScheme()).thenReturn("http");
-        when(req.getServerName()).thenReturn("localhost");
-        when(req.getServerPort()).thenReturn(8080);
     }
 
     /* ---- existing account ---------------------------------------------- */
@@ -59,7 +64,7 @@ class ResetPasswordRequestServletTest {
     @Test
     void knownAccountStoresOnlyATokenHashAndRedirectsGenerically() throws Exception {
         when(req.getParameter("identifier")).thenReturn("alice");
-        when(users.findIdByUsernameOrEmail("alice")).thenReturn(42L);
+        when(users.findIdByUsername("alice")).thenReturn(42L);
 
         servlet.doPost(req, resp);
 
@@ -73,12 +78,40 @@ class ResetPasswordRequestServletTest {
         verify(resp).sendRedirect("/reset.html?sent=1");
     }
 
+    @Test
+    void pendingRequestNeverLogsOrReturnsTheResetLink() throws Exception {
+        when(req.getParameter("identifier")).thenReturn("alice");
+        when(users.findIdByUsername("alice")).thenReturn(42L);
+        Logger log = (Logger) LoggerFactory.getLogger(ResetPasswordRequestServlet.class);
+        var events = new ListAppender<ILoggingEvent>();
+        events.start();
+        log.addAppender(events);
+        try (var tokens = mockStatic(ResetToken.class, org.mockito.Mockito.CALLS_REAL_METHODS)) {
+            tokens.when(ResetToken::newToken).thenReturn("raw-reset-marker");
+            servlet.doPost(req, resp);
+            verify(resp).sendRedirect("/reset.html?sent=1");
+            org.mockito.Mockito.verifyNoMoreInteractions(resp);
+            verify(req, never()).getServerName();
+            verify(req, never()).getServerPort();
+            verify(req, never()).getScheme();
+            assertFalse(events.list.isEmpty());
+            for (var event : events.list) {
+                String text = event.getFormattedMessage() + Arrays.toString(event.getArgumentArray());
+                assertFalse(text.contains("raw-reset-marker"));
+                assertFalse(text.contains("reset_url"));
+            }
+        } finally {
+            log.detachAppender(events);
+            events.stop();
+        }
+    }
+
     /* ---- unknown account ----------------------------------------------- */
 
     @Test
     void unknownAccountRedirectsToTheSameGenericOutcomeAndStoresNothing() throws Exception {
         when(req.getParameter("identifier")).thenReturn("ghost");
-        when(users.findIdByUsernameOrEmail("ghost")).thenReturn(null);
+        when(users.findIdByUsername("ghost")).thenReturn(null);
 
         servlet.doPost(req, resp);
 
@@ -96,7 +129,7 @@ class ResetPasswordRequestServletTest {
         servlet.doPost(req, resp);
 
         verify(resp).sendRedirect("/reset.html?error=empty");
-        verify(users, never()).findIdByUsernameOrEmail(anyString());
+        verify(users, never()).findIdByUsername(anyString());
     }
 
     @Test
@@ -106,6 +139,6 @@ class ResetPasswordRequestServletTest {
         servlet.doPost(req, resp);
 
         verify(resp).sendRedirect("/reset.html?error=db");
-        verify(users, never()).findIdByUsernameOrEmail(anyString());
+        verify(users, never()).findIdByUsername(anyString());
     }
 }

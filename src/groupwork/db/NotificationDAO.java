@@ -93,7 +93,7 @@ public final class NotificationDAO {
     public List<NotificationRecord> findUnreadByUser(long userId, int limit)
             throws SQLException {
         String sql = "SELECT id, kind, title, body, link_url, ref_type, ref_id, "
-                + "read_at, created_at FROM notifications "
+                + "read_at, UNIX_TIMESTAMP(created_at) AS created_epoch FROM notifications "
                 + "WHERE user_id = ? AND read_at IS NULL "
                 + "ORDER BY created_at DESC, id DESC LIMIT ?";
         return query(userId, sql, limit);
@@ -103,23 +103,10 @@ public final class NotificationDAO {
     public List<NotificationRecord> findRecentByUser(long userId, int limit)
             throws SQLException {
         String sql = "SELECT id, kind, title, body, link_url, ref_type, ref_id, "
-                + "read_at, created_at FROM notifications "
+                + "read_at, UNIX_TIMESTAMP(created_at) AS created_epoch FROM notifications "
                 + "WHERE user_id = ? "
                 + "ORDER BY created_at DESC, id DESC LIMIT ?";
         return query(userId, sql, limit);
-    }
-
-    /** Number of unread notifications for the home-page badge. */
-    public int countUnread(long userId) throws SQLException {
-        String sql = "SELECT COUNT(*) FROM notifications "
-                + "WHERE user_id = ? AND read_at IS NULL";
-        try (Connection conn = dao.getConnection();
-             PreparedStatement stmt = conn.prepareStatement(sql)) {
-            stmt.setLong(1, userId);
-            try (ResultSet rs = stmt.executeQuery()) {
-                return rs.next() ? rs.getInt(1) : 0;
-            }
-        }
     }
 
     /**
@@ -151,27 +138,41 @@ public final class NotificationDAO {
     }
 
     /**
-     * Creates one {@code overdue} notification per overdue active loan of the
-     * reader, in a single {@code INSERT ... SELECT}. The dedupe key
-     * ({@code user_id, kind, 'loan', loans.id}) makes this safe to call on
-     * every home render: an already-notified loan is a no-op, and a loan that
-     * is returned stops matching the SELECT. The query is served by
-     * {@code idx_loans_user} plus the notification unique key, so it stays
-     * cheap on the request path.
+     * Ensures overdue notifications and reads the badge count using one pooled
+     * connection, reducing the home-page per-user pool work to one checkout.
      */
-    public void ensureOverdueNotifications(long userId) throws SQLException {
-        String sql = "INSERT INTO notifications "
+    public int ensureOverdueAndCountUnread(long userId) throws SQLException {
+        String insert = "INSERT INTO notifications "
                 + "(user_id, kind, title, body, link_url, ref_type, ref_id) "
                 + "SELECT l.user_id, 'overdue', LEFT(CONCAT('《', b.title, '》已逾期'), 255), "
                 + "NULL, CONCAT('/book?id=', b.id), 'loan', l.id "
                 + "FROM loans l JOIN books b ON b.id = l.book_id "
                 + "WHERE l.user_id = ? AND l.returned_at IS NULL "
                 + "AND l.due_date < CURDATE() "
-                + "ON DUPLICATE KEY UPDATE id = id";
+                + "ON DUPLICATE KEY UPDATE id = notifications.id";
         try (Connection conn = dao.getConnection();
-             PreparedStatement stmt = conn.prepareStatement(sql)) {
-            stmt.setLong(1, userId);
-            stmt.executeUpdate();
+             PreparedStatement insertStmt = conn.prepareStatement(insert)) {
+            insertStmt.setLong(1, userId);
+            insertStmt.executeUpdate();
+            return countUnread(conn, userId);
+        }
+    }
+
+    /** Total unread for the reader, independent of the page's list limit. */
+    public int countUnread(long userId) throws SQLException {
+        try (Connection conn = dao.getConnection()) {
+            return countUnread(conn, userId);
+        }
+    }
+
+    private static int countUnread(Connection conn, long userId) throws SQLException {
+        String count = "SELECT COUNT(*) FROM notifications "
+                + "WHERE user_id = ? AND read_at IS NULL";
+        try (PreparedStatement countStmt = conn.prepareStatement(count)) {
+            countStmt.setLong(1, userId);
+            try (ResultSet rs = countStmt.executeQuery()) {
+                return rs.next() ? rs.getInt(1) : 0;
+            }
         }
     }
 
@@ -195,7 +196,7 @@ public final class NotificationDAO {
 
     private static NotificationRecord map(ResultSet rs) throws SQLException {
         Timestamp readAt = rs.getTimestamp("read_at");
-        Timestamp createdAt = rs.getTimestamp("created_at");
+        Instant createdAt = Instant.ofEpochSecond(rs.getLong("created_epoch"));
         long refId = rs.getLong("ref_id");
         // wasNull() reflects the most recent column read, so capture it here
         // before reading any other column.
@@ -209,7 +210,7 @@ public final class NotificationDAO {
                 rs.getString("ref_type"),
                 refIdNull ? null : refId,
                 readAt == null ? null : readAt.toInstant(),
-                createdAt == null ? null : createdAt.toInstant());
+                createdAt);
     }
 
     /** Clamps a list limit to 1..{@link #MAX_LIMIT}. */

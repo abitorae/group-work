@@ -118,21 +118,6 @@ public final class UserDAO {
         }
     }
 
-    /**
-     * Sets the role for {@code id}. The caller (a future user-management
-     * endpoint) is responsible for restricting the accepted values; this DAO
-     * binds whatever it is given so the column length is the only DB guard.
-     */
-    public void setRole(long id, String role) throws SQLException {
-        String sql = "UPDATE users SET role = ? WHERE id = ?";
-        try (Connection conn = dao.getConnection();
-             PreparedStatement stmt = conn.prepareStatement(sql)) {
-            stmt.setString(1, role);
-            stmt.setLong(2, id);
-            stmt.executeUpdate();
-        }
-    }
-
     /** Returns the username for {@code id}, or {@code null} when absent. */
     public String findUsername(long id) throws SQLException {
         String sql = "SELECT username FROM users WHERE id = ?";
@@ -142,6 +127,16 @@ public final class UserDAO {
             try (ResultSet rs = stmt.executeQuery()) {
                 return rs.next() ? rs.getString("username") : null;
             }
+        }
+    }
+
+    /** Records the successful login time without affecting authentication. */
+    public void updateLastLoginAt(long id) throws SQLException {
+        String sql = "UPDATE users SET last_login_at = NOW() WHERE id = ?";
+        try (Connection conn = dao.getConnection();
+             PreparedStatement stmt = conn.prepareStatement(sql)) {
+            stmt.setLong(1, id);
+            stmt.executeUpdate();
         }
     }
 
@@ -179,33 +174,6 @@ public final class UserDAO {
     }
 
     /**
-     * Stores a freshly generated secret without enabling it. Enrollment is
-     * two-phase so a mistyped scan cannot lock a staff member out: the secret
-     * only becomes active after a confirming code.
-     */
-    public void setTotpSecret(long id, String secret) throws SQLException {
-        String sql = "UPDATE users SET totp_secret = ?, totp_enabled = 0 "
-                + "WHERE id = ?";
-        try (Connection conn = dao.getConnection();
-             PreparedStatement stmt = conn.prepareStatement(sql)) {
-            stmt.setString(1, secret);
-            stmt.setLong(2, id);
-            stmt.executeUpdate();
-        }
-    }
-
-    /** Enables TOTP after a code confirmed the stored secret. */
-    public void enableTotp(long id) throws SQLException {
-        String sql = "UPDATE users SET totp_enabled = 1 "
-                + "WHERE id = ? AND totp_secret IS NOT NULL";
-        try (Connection conn = dao.getConnection();
-             PreparedStatement stmt = conn.prepareStatement(sql)) {
-            stmt.setLong(1, id);
-            stmt.executeUpdate();
-        }
-    }
-
-    /**
      * Records the accepted 30-second counter. The caller already rejected a
      * replay (step &lt;= lastUsedStep); this UPDATE is the durable replay
      * guard so two concurrent requests cannot both accept the same code.
@@ -220,6 +188,30 @@ public final class UserDAO {
             stmt.setLong(2, id);
             stmt.setLong(3, step);
             return stmt.executeUpdate();
+        }
+    }
+
+    /** Confirm once, including the replay guard, even if two sessions are pending. */
+    public void enrollTotp(long id, String secret, long matchedStep) throws SQLException {
+        String sql = "UPDATE users SET totp_secret = ?, totp_enabled = 1, totp_last_used_step = ? "
+                + "WHERE id = ? AND totp_enabled = 0";
+        try (Connection conn = dao.getConnection()) {
+            boolean prevAuto = conn.getAutoCommit();
+            conn.setAutoCommit(false);
+            try (PreparedStatement stmt = conn.prepareStatement(sql)) {
+                stmt.setString(1, secret);
+                stmt.setLong(2, matchedStep);
+                stmt.setLong(3, id);
+                if (stmt.executeUpdate() != 1) {
+                    throw new SQLException("TOTP enrollment did not update exactly one user");
+                }
+                conn.commit();
+            } catch (SQLException | RuntimeException e) {
+                conn.rollback();
+                throw e;
+            } finally {
+                conn.setAutoCommit(prevAuto);
+            }
         }
     }
 
@@ -263,42 +255,18 @@ public final class UserDAO {
     }
 
     /**
-     * Updates the optional display name. A blank value is stored as
-     * {@code NULL} so the home-page greeting falls back to the username.
-     * Length validation ({@code <= 128}) is the servlet's job so it can return
-     * a user-facing error; the column is {@code VARCHAR(128)}.
+     * Updates the optional profile fields together so a connection failure
+     * cannot leave display name and email out of sync.
      */
-    public void updateDisplayName(long id, String name) throws SQLException {
-        String sql = "UPDATE users SET display_name = ? WHERE id = ?";
+    public void updateProfile(long id, String name, String email) throws SQLException {
+        String sql = "UPDATE users SET display_name = ?, email = ? WHERE id = ?";
         try (Connection conn = dao.getConnection();
              PreparedStatement stmt = conn.prepareStatement(sql)) {
             stmt.setString(1, name == null || name.isBlank() ? null : name.trim());
-            stmt.setLong(2, id);
+            stmt.setString(2, email == null || email.isBlank() ? null : email.trim());
+            stmt.setLong(3, id);
             stmt.executeUpdate();
         }
-    }
-
-    /**
-     * Updates the optional email. A blank value is stored as {@code NULL}
-     * (clearing it). Length ({@code <= 255}) and syntactic validation reuse
-     * {@code RegisterServlet.EMAIL_PATTERN} and are enforced by the servlet.
-     */
-    public void updateEmail(long id, String email) throws SQLException {
-        String sql = "UPDATE users SET email = ? WHERE id = ?";
-        try (Connection conn = dao.getConnection();
-             PreparedStatement stmt = conn.prepareStatement(sql)) {
-            stmt.setString(1, email == null || email.isBlank() ? null : email.trim());
-            stmt.setLong(2, id);
-            stmt.executeUpdate();
-        }
-    }
-
-    /**
-     * Inserts a new user with the given password hash and no email. Kept for
-     * existing callers; the registration path uses the email-aware overload.
-     */
-    public void insert(String username, String passwordHash) throws SQLException {
-        insert(username, passwordHash, null);
     }
 
     /**
@@ -321,35 +289,15 @@ public final class UserDAO {
     }
 
     /**
-     * A password-reset token row. Only the hash is stored, so this exposes no
-     * secret. {@link #expiresAt()} is compared against the caller's clock in
-     * the confirm servlet; {@link #usedAt()} marks single-use consumption.
+     * Returns the user id for a username, or {@code null} when absent.
+     * Password reset deliberately accepts usernames only until email ownership
+     * and uniqueness are enforced; this avoids arbitrary reset-token owners.
      */
-    public record PasswordResetToken(long id, long userId,
-                                     Instant expiresAt, Instant usedAt) {
-        /** True if the token has expired at the given instant. */
-        public boolean isExpired(Instant now) {
-            return !expiresAt.isAfter(now);
-        }
-
-        /** True if the token has already been consumed. */
-        public boolean isUsed() {
-            return usedAt != null;
-        }
-    }
-
-    /**
-     * Returns the user id matching a username OR email, or {@code null} when
-     * neither matches. The reset request accepts either identifier; a single
-     * lookup keeps the response timing close to constant and lets the caller
-     * answer with one generic message (no account-existence oracle).
-     */
-    public Long findIdByUsernameOrEmail(String identifier) throws SQLException {
-        String sql = "SELECT id FROM users WHERE username = ? OR email = ? LIMIT 1";
+    public Long findIdByUsername(String username) throws SQLException {
+        String sql = "SELECT id FROM users WHERE username = ? LIMIT 1";
         try (Connection conn = dao.getConnection();
              PreparedStatement stmt = conn.prepareStatement(sql)) {
-            stmt.setString(1, identifier);
-            stmt.setString(2, identifier);
+            stmt.setString(1, username);
             try (ResultSet rs = stmt.executeQuery()) {
                 return rs.next() ? rs.getLong("id") : null;
             }
@@ -370,55 +318,38 @@ public final class UserDAO {
         }
     }
 
-    /**
-     * Returns the reset-token row for a token hash, or {@code null} when the
-     * hash does not exist. Expiry/use checks are applied by the caller so the
-     * DB does not depend on the JVM clock.
-     */
-    public PasswordResetToken findByTokenHash(String tokenHash) throws SQLException {
-        String sql = "SELECT id, user_id, expires_at, used_at "
-                + "FROM password_reset_tokens WHERE token_hash = ?";
-        try (Connection conn = dao.getConnection();
-             PreparedStatement stmt = conn.prepareStatement(sql)) {
-            stmt.setString(1, tokenHash);
-            try (ResultSet rs = stmt.executeQuery()) {
-                if (!rs.next()) {
-                    return null;
+    /** Consume a live token and change its owner's password in the same transaction. */
+    public boolean resetPasswordWithToken(String tokenHash, String newHash) throws SQLException {
+        String consume = "UPDATE password_reset_tokens SET used_at = NOW() "
+                + "WHERE token_hash = ? AND used_at IS NULL AND expires_at > NOW()";
+        String update = "UPDATE users SET password = ? WHERE id = "
+                + "(SELECT user_id FROM password_reset_tokens WHERE token_hash = ?)";
+        try (Connection conn = dao.getConnection()) {
+            boolean prevAuto = conn.getAutoCommit();
+            conn.setAutoCommit(false);
+            try {
+                try (PreparedStatement stmt = conn.prepareStatement(consume)) {
+                    stmt.setString(1, tokenHash);
+                    if (stmt.executeUpdate() != 1) {
+                        conn.rollback();
+                        return false;
+                    }
                 }
-                Timestamp expires = rs.getTimestamp("expires_at");
-                Timestamp used = rs.getTimestamp("used_at");
-                return new PasswordResetToken(
-                        rs.getLong("id"),
-                        rs.getLong("user_id"),
-                        expires == null ? Instant.EPOCH : expires.toInstant(),
-                        used == null ? null : used.toInstant());
+                try (PreparedStatement stmt = conn.prepareStatement(update)) {
+                    stmt.setString(1, newHash);
+                    stmt.setString(2, tokenHash);
+                    if (stmt.executeUpdate() != 1) {
+                        throw new SQLException("Password reset did not update exactly one user");
+                    }
+                }
+                conn.commit();
+                return true;
+            } catch (SQLException | RuntimeException e) {
+                conn.rollback();
+                throw e;
+            } finally {
+                conn.setAutoCommit(prevAuto);
             }
-        }
-    }
-
-    /**
-     * Marks a token consumed. The {@code used_at IS NULL} guard makes the
-     * single-use rule atomic under a concurrent confirm: a second request
-     * cannot consume the same token twice.
-     */
-    public void markPasswordResetTokenUsed(long tokenId) throws SQLException {
-        String sql = "UPDATE password_reset_tokens SET used_at = NOW() "
-                + "WHERE id = ? AND used_at IS NULL";
-        try (Connection conn = dao.getConnection();
-             PreparedStatement stmt = conn.prepareStatement(sql)) {
-            stmt.setLong(1, tokenId);
-            stmt.executeUpdate();
-        }
-    }
-
-    /** Replaces a user's password hash (used by the reset confirm flow). */
-    public void updatePassword(long userId, String newHash) throws SQLException {
-        String sql = "UPDATE users SET password = ? WHERE id = ?";
-        try (Connection conn = dao.getConnection();
-             PreparedStatement stmt = conn.prepareStatement(sql)) {
-            stmt.setString(1, newHash);
-            stmt.setLong(2, userId);
-            stmt.executeUpdate();
         }
     }
 
@@ -433,42 +364,20 @@ public final class UserDAO {
     }
 
     /**
-     * Atomically increments the failure counter and, once it reaches the
-     * threshold, sets a lockout window using the database clock. The counter is
-     * read and written in a single UPDATE, so concurrent failed logins cannot
-     * lose increments (brute-force bypass) or leave the row locked forever
-     * (account DoS). An expired lock is treated as a fresh count of 0, i.e. the
-     * attempt that finds it expired becomes attempt 1 and clears the window.
-     * Fully parameterized: the scheme, table and column names are constants;
-     * every value is bound.
-     *
-     * <p>The lockout window escalates with the failure count past the
-     * threshold instead of being a fixed length: 1 minute at the threshold,
-     * then 2, then 4, capped at {@code lockoutCapMinutes}. A short escalating
-     * delay keeps a wrong-password run from locking a known account for a long
-     * time, so an attacker who only knows a username cannot DoS it (audit #2).
-     * The cap is passed in so the policy stays in the servlet; the 1/2/4
-     * schedule is the doubling of the base minute.</p>
-     *
-     * <p>MariaDB evaluates single-table UPDATE assignments left to right, so
-     * the {@code locked_until} check sees the pre-update (expired?) value while
-     * the threshold check sees the new {@code failed_attempts} count.</p>
+     * Atomically increments the failure counter and arms a fixed one-minute
+     * lockout at the threshold. Expired locks restart at one. Concurrent
+     * failures cannot extend a live lock. MariaDB assigns left to right.
      */
-    public void recordLoginFailure(long id, int maxAttempts, int lockoutCapMinutes)
-            throws SQLException {
+    public void recordLoginFailure(long id, int maxAttempts) throws SQLException {
         String sql = "UPDATE users SET "
-                + "failed_attempts = IF(locked_until IS NOT NULL AND locked_until <= NOW(), 1, "
-                + "failed_attempts + 1), "
+                + "failed_attempts = IF(locked_until IS NULL, failed_attempts + 1, 1), "
                 + "locked_until = IF(failed_attempts >= ?, "
-                + "DATE_ADD(NOW(), INTERVAL (CASE failed_attempts - ? "
-                + "WHEN 0 THEN 1 WHEN 1 THEN 2 WHEN 2 THEN 4 ELSE ? END) MINUTE), NULL) "
-                + "WHERE id = ?";
+                + "DATE_ADD(NOW(), INTERVAL 1 MINUTE), NULL) "
+                + "WHERE id = ? AND (locked_until IS NULL OR locked_until <= NOW())";
         try (Connection conn = dao.getConnection();
              PreparedStatement stmt = conn.prepareStatement(sql)) {
             stmt.setInt(1, maxAttempts);
-            stmt.setInt(2, maxAttempts);
-            stmt.setInt(3, lockoutCapMinutes);
-            stmt.setLong(4, id);
+            stmt.setLong(2, id);
             stmt.executeUpdate();
         }
     }

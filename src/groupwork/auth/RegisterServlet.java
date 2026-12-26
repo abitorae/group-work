@@ -28,8 +28,7 @@ public class RegisterServlet extends HttpServlet {
     /**
      * A simple, deliberately permissive syntactic email check: something,
      * an '@', something, a dot and a TLD-ish tail, with no whitespace. The
-     * authoritative delivery flow is the reset link itself; this only rejects
-     * obviously malformed input at registration time.
+     * address is optional and unverified, not a reset identifier.
      */
     public static final java.util.regex.Pattern EMAIL_PATTERN =
             java.util.regex.Pattern.compile("^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$");
@@ -68,9 +67,6 @@ public class RegisterServlet extends HttpServlet {
         username = username == null ? "" : username.trim();
         String password = req.getParameter("password");
         String confirm = req.getParameter("confirm_password");
-        // Email is optional (a future flow may not collect it), but when it IS
-        // present it must be a plausible address and fit the column, because it
-        // is the only delivery channel for a password reset.
         String email = req.getParameter("email");
         email = email == null ? "" : email.trim();
 

@@ -71,6 +71,11 @@ services:
       # Wait for DB before Tomcat even though depends_on/healthcheck already
       # gates startup; keeps standalone identically configured.
       WAIT_FOR_DB: "1"
+      # Campus wall-clock used for datetime-local event input and DATETIME rows.
+      APP_TIME_ZONE: "${APP_TIME_ZONE:-Asia/Shanghai}"
+      PUBLIC_BASE_URL: "${PUBLIC_BASE_URL:-}"
+      # Exact X-Forwarded-For proxy IPs only (see docs/api.md). Default: trust none.
+      TRUSTED_PROXIES: "${TRUSTED_PROXIES:-}"
       # Roadmap item 20: optional bearer token for GET /metrics. Leave unset
       # (or blank) to keep the endpoint open and restrict it at the reverse
       # proxy instead; when set, scrapes need Authorization: Bearer <token>.

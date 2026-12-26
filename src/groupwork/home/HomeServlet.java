@@ -7,6 +7,7 @@ import groupwork.db.EventDAO;
 import groupwork.db.LoanDAO;
 import groupwork.db.NotificationDAO;
 import groupwork.db.UserDAO;
+import groupwork.time.AppTimeZone;
 
 import jakarta.servlet.ServletException;
 import jakarta.servlet.annotation.WebServlet;
@@ -69,7 +70,6 @@ public class HomeServlet extends HttpServlet {
     private static final String GUEST_GREETING = "读者";
 
     private static final DateTimeFormatter DAY = DateTimeFormatter.ofPattern("yyyy-MM-dd");
-    private static final DateTimeFormatter MINUTE = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm");
 
     /*
      * Finding 14 / audit finding 11: the template is read from disk exactly
@@ -88,12 +88,11 @@ public class HomeServlet extends HttpServlet {
      * (List.copyOf) and the whole entry (value + expiry) is one immutable
      * snapshot behind a single volatile reference, so readers never observe a
      * half-updated pair. Refreshes may race; a duplicate query is harmless and
-     * the last writer wins with an equally fresh expiry. There is no explicit
-     * invalidation path (the data has no write API here); entries simply
-     * expire TTL after being computed. The catalogue search and loans queries
+     * the last writer wins with an equally fresh expiry. Catalogue facets
+     * share the same TTL. The catalogue search and loans queries
      * stay per-request because they depend on the user/query.
      */
-    private static final Duration EVENTS_TTL = Duration.ofSeconds(90);
+    private static final Duration PUBLIC_DATA_TTL = Duration.ofSeconds(90);
 
     private record EventsSnapshot(List<EventDAO.EventRecord> events, Instant expiresAt) {
         boolean isFresh(Instant now) {
@@ -102,6 +101,11 @@ public class HomeServlet extends HttpServlet {
     }
 
     private static volatile EventsSnapshot cachedEvents;
+
+    private record FacetsSnapshot(CatalogDAO.Facets facets, Instant expiresAt) {
+    }
+
+    private volatile FacetsSnapshot cachedFacets;
 
     /* Stateless DAOs: one instance per servlet lifetime is safe. */
     private final CatalogDAO catalog;
@@ -167,7 +171,7 @@ public class HomeServlet extends HttpServlet {
         boolean eventsCached;
         try {
             search = catalog.search(query, genre, author, availableOnly, page, perPage);
-            facets = catalog.facets();
+            facets = loadFacets();
             activeLoans = userId < 0 ? List.of() : loans.findActiveByUserId(userId);
             UpcomingEvents eventResult = loadUpcomingEvents();
             upcoming = eventResult.events();
@@ -179,8 +183,7 @@ public class HomeServlet extends HttpServlet {
             // overdue notices appear without a scheduler; the dedupe key makes
             // repeating it a no-op. Then read the unread badge count.
             if (userId >= 0) {
-                notifications.ensureOverdueNotifications(userId);
-                unread = notifications.countUnread(userId);
+                unread = notifications.ensureOverdueAndCountUnread(userId);
             } else {
                 unread = 0;
             }
@@ -225,7 +228,7 @@ public class HomeServlet extends HttpServlet {
 
     /**
      * Returns the upcoming-events list, serving a cached copy while its short
-     * TTL ({@link #EVENTS_TTL}) is still valid. A miss queries
+     * TTL ({@link #PUBLIC_DATA_TTL}) is still valid. A miss queries
      * {@link EventDAO#findUpcoming()} once and publishes an immutable snapshot
      * through the volatile reference. Duplicate concurrent misses may both
      * query; that is intentional (no lock on the request path) and harmless.
@@ -237,19 +240,26 @@ public class HomeServlet extends HttpServlet {
             return new UpcomingEvents(snapshot.events(), true);
         }
         List<EventDAO.EventRecord> fresh = List.copyOf(events.findUpcoming());
-        cachedEvents = new EventsSnapshot(fresh, Instant.now().plus(EVENTS_TTL));
+        cachedEvents = new EventsSnapshot(fresh, Instant.now().plus(PUBLIC_DATA_TTL));
         return new UpcomingEvents(fresh, false);
     }
 
     private record UpcomingEvents(List<EventDAO.EventRecord> events, boolean cached) {
     }
 
-    /**
-     * Clears the short-TTL events cache so an RSVP mutation is reflected on the
-     * next home render instead of waiting out the TTL. Called by
-     * {@link EventServlet} after a successful register/cancel.
-     */
-    static void invalidateEventsCache() {
+    private CatalogDAO.Facets loadFacets() throws SQLException {
+        FacetsSnapshot snapshot = cachedFacets;
+        if (snapshot != null && Instant.now().isBefore(snapshot.expiresAt())) {
+            return snapshot.facets();
+        }
+        CatalogDAO.Facets values = catalog.facets();
+        var fresh = new CatalogDAO.Facets(List.copyOf(values.genres()), List.copyOf(values.authors()));
+        cachedFacets = new FacetsSnapshot(fresh, Instant.now().plus(PUBLIC_DATA_TTL));
+        return fresh;
+    }
+
+    /** Refresh the next home render after event creation or an RSVP change commits. */
+    public static void invalidateEventsCache() {
         cachedEvents = null;
     }
 
@@ -425,7 +435,7 @@ public class HomeServlet extends HttpServlet {
         for (EventDAO.EventRecord e : events) {
             sb.append("<li class=\"event-item\">")
               .append("<span class=\"event-item__date\">")
-              .append(e.startsAt() == null ? "" : escape(e.startsAt().format(MINUTE)))
+              .append(e.startsAt() == null ? "" : escape(AppTimeZone.format(e.startsAt())))
               .append("</span>")
               .append("<span class=\"event-item__title\">").append(escape(e.title())).append("</span>");
             if (e.body() != null && !e.body().isBlank()) {

@@ -12,7 +12,6 @@ import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
-import java.sql.Timestamp;
 import java.time.Instant;
 import java.util.List;
 
@@ -88,8 +87,8 @@ class AuditDAOUnitTest {
         when(rs.getLong("target_id")).thenReturn(5L);
         when(rs.getString("details")).thenReturn(null);
         when(rs.getString("client_ip")).thenReturn("203.0.113.7");
-        when(rs.getTimestamp("created_at")).thenReturn(
-                Timestamp.from(Instant.parse("2026-01-02T03:04:05Z")));
+        when(rs.getLong("created_epoch")).thenReturn(
+                Instant.parse("2026-01-02T03:04:05Z").getEpochSecond());
 
         List<AuditDAO.AuditRecord> rows = audit.findRecent(0, -5);
 
